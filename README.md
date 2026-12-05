@@ -1,11 +1,14 @@
 # Программируемый MCP-шлюз для REST API (ЮKassa)
 
-Динамический MCP-сервер (Streamable HTTP) поверх любой OpenAPI 3.0/3.1 спецификации. Вместо того чтобы отдавать языковой модели десятки тяжёлых схем инструментов в `tools/list`, шлюз предоставляет всего **два метаинструмента**:
+Динамический MCP-сервер (Streamable HTTP) поверх любой OpenAPI 3.0/3.1 спецификации. Вместо того чтобы отдавать языковой модели десятки тяжёлых схем инструментов в `tools/list`, шлюз предоставляет всего **три метаинструмента**:
 
 1. **`search(...)` (Гибридный поиск)** — поддерживает два режима в одном инструменте:
    - **Серверный фильтр / regex** (`query`, `names`, `tag`, `method`, `include_schemas`) — быстрый поиск по имени, пути, тегу и описанию без генерации Python-кода.
    - **Code Mode (`code`)** — модель пишет Python-код, который выполняется в изолированной песочнице [Pydantic Monty](https://github.com/pydantic/monty) по каталогу `tools` и вырезает только нужные фрагменты крупных схем (> 16 КиБ).
 2. **`execute(plan)` (Multi-action Plan)** — модель передаёт декларативный JSON-план цепочки REST-запросов (с подстановкой `$ref`, шаблонами `$template`, циклами `for_each`, условиями `when` и политикой ошибок `on_error`), а сервер сам валидирует и выполняет весь сценарий без промежуточных прогонов через LLM.
+3. **`save_action(...)` (Кастомные действия продавца)** — ИИ может сохранить новый переиспользуемый сценарий с входными параметрами (`$input`) прямо на сервере (`custom_actions/*.json`). Действие попадает в общий пул каталога (`source: "custom"`, тег `Custom`), переживает перезапуски и обновления OpenAPI, и **любой другой агент**, подключённый к аккаунту продавца, сразу находит его через `search(...)` и запускает через `execute(...)`.
+
+В комплекте также идёт **готовый скачиваемый Agent Skill** для LLM-клиентов продавца — [skills/yookassa-mcp-gateway/SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) (доступен прямо с сервера через `GET /skill` и MCP-ресурс `gateway://skill`).
 
 При изменении OpenAPI (по HTTP с поддержкой `ETag` / `If-Modified-Since` или в локальном YAML/JSON-файле) фоновый watcher автоматически перекомпилирует каталог и атомарно обновляет его без перезапуска шлюза.
 
@@ -31,7 +34,7 @@ flowchart LR
 
 ## Быстрый старт: демо в 1 команду (без LLM-ключа)
 
-В репозитории уже подготовлено виртуальное окружение `.venv` со всеми зависимостями (Python 3.12). Для запуска самодостаточного сценария из 6 шагов выполните:
+В репозитории уже подготовлено виртуальное окружение `.venv` со всеми зависимостями (Python 3.12). Для запуска самодостаточного сценария из 7 шагов выполните:
 
 ```bash
 .venv/bin/python -m scripts.demo
@@ -40,12 +43,13 @@ make demo
 ```
 
 Скрипт поднимет демонстрационное платёжное API и MCP-шлюз на локальных портах и проверит:
-1. `tools/list` отдаёт только `['search', 'execute']`, тогда как `/catalog` содержит 7 REST-операций.
+1. `tools/list` отдаёт только `['search', 'execute', 'save_action']`, тогда как `/catalog` содержит 7 REST-операций.
 2. Поиск операций по тегам, методам и схемам через `search` в песочнице Monty.
 3. Цепочку вызовов `create_payment → get_receipt → create_refund` со ссылками `$ref` и шаблонами `$template`.
 4. Пакетный и условный план с `for_each`, `$item` и `when` (выгрузка чеков всех успешных платежей + подтверждение `demo-3` по условию `status == "pending"`).
 5. **Автоматическое расширение MCP при изменении OpenAPI**: после активации новых эндпоинтов в демо API (`list_currencies`, `get_payment_summary`) шлюз сам подхватывает их без `POST /reload`.
 6. Компиляцию полной официальной спецификации ЮKassa ([specs/yookassa.yaml](specs/yookassa.yaml)): **36 из 36 операций**, 0 пропусков (с автогенерацией `Idempotence-Key` и поддержкой `deepObject`).
+7. **Кастомное действие продавца и скачиваемый Skill**: Агент #1 сохраняет `payment_with_receipt` через `save_action`, Агент #2 находит его в общем пуле через `search(tag="Custom")` и запускает через `execute`, а `GET /skill` отдаёт `SKILL.md`.
 
 ---
 
@@ -70,10 +74,12 @@ make demo
 ```
 
 Полезные эндпоинты шлюза:
-- `http://127.0.0.1:8000/mcp` — Streamable HTTP точка подключения для любого MCP-клиента.
-- `GET http://127.0.0.1:8000/health` — состояние шлюза, хэш OpenAPI, счётчик обновлений, интервал опроса и ошибки.
-- `GET http://127.0.0.1:8000/catalog` — компактный список скомпилированных операций (`name`, `method`, `path`, `tags`, `required_args`).
-- `POST http://127.0.0.1:8000/reload` — принудительная перекомпиляция каталога.
+- `http://127.0.0.1:8000/mcp` — Streamable HTTP точка подключения для любого MCP-клиента (плюс MCP-ресурс `gateway://skill`).
+- `GET http://127.0.0.1:8000/skill` — скачать готовый [SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) для подключения к агенту продавца (`curl -fsS http://127.0.0.1:8000/skill -o SKILL.md`).
+- `GET http://127.0.0.1:8000/health` — состояние шлюза, хэш OpenAPI, счётчики OpenAPI-инструментов и кастомных действий, интервал опроса.
+- `GET http://127.0.0.1:8000/catalog` — компактный список скомпилированных операций и кастомных действий (`name`, `method`, `path`, `tags`, `required_args`, `source`).
+- `GET http://127.0.0.1:8000/actions` / `DELETE /actions/{name}` — просмотр и удаление сохранённых кастомных действий продавца.
+- `POST http://127.0.0.1:8000/reload` — принудительная перекомпиляция OpenAPI-каталога (кастомные действия сохраняются).
 
 ### 3. Проверка автоматического расширения MCP вживую
 
@@ -145,6 +151,7 @@ REST_BASE_URL=http://127.0.0.1:8001 \
 | `REST_BASE_URL` | `http://127.0.0.1:8001` | Базовый URL целевого REST API (блокирует редиректы и подмену `servers`) |
 | `OPENAPI_POLL_INTERVAL` | `5.0` | Интервал фоновой проверки OpenAPI в секундах (`0` — отключить опрос) |
 | `HTTP_TIMEOUT_SECS` | `10.0` | Таймаут HTTP-запросов шлюза к OpenAPI и REST API |
+| `CUSTOM_ACTIONS_DIR` | `custom_actions` | Каталог на диске для хранения пользовательских действий (`*.json`) |
 | `REST_BASIC_AUTH_USER` | — | Логин Basic Auth (например, `shopId` ЮKassa) |
 | `REST_BASIC_AUTH_PASSWORD` | — | Пароль Basic Auth (секретный ключ ЮKassa) |
 | `REST_BEARER_TOKEN` | — | Bearer-токен (приоритетнее Basic Auth, если заданы оба) |
@@ -194,13 +201,17 @@ REST_BASE_URL=http://127.0.0.1:8001 \
 ```text
 yookassa/
 ├── gateway/
-│   ├── config.py        # Конфигурация из окружения и заголовки авторизации
-│   ├── compiler.py      # Парсинг OpenAPI 3.0/3.1 и компиляция операций в память
-│   ├── watcher.py       # CatalogManager и фоновый polling OpenAPI (ETag / SHA-256)
-│   ├── registry.py      # Валидация аргументов и выполнение REST-запросов (HTTPX)
-│   ├── codemode.py      # Песочница Pydantic Monty для search(code)
-│   ├── executor.py      # Процессор многошаговых JSON-планов execute(plan)
-│   └── main.py          # FastMCP (Streamable HTTP) + /health, /catalog, /reload
+    ├── config.py        # Конфигурация из окружения и заголовки авторизации
+    ├── compiler.py      # Парсинг OpenAPI 3.0/3.1 и компиляция операций в память
+    ├── actions.py       # Хранилище (ActionStore) и модель кастомных действий
+    ├── watcher.py       # CatalogManager и фоновый polling OpenAPI (ETag / SHA-256)
+    ├── registry.py      # Единый реестр OpenAPI-операций и кастомных действий
+    ├── codemode.py      # Гибридный поиск (regex/фильтры + песочница Pydantic Monty)
+    ├── executor.py      # Процессор многошаговых JSON-планов execute(plan)
+    └── main.py          # FastMCP (search, execute, save_action, gateway://skill) + HTTP API
+├── skills/
+│   └── yookassa-mcp-gateway/
+│       └── SKILL.md     # Готовый скачиваемый Skill для ИИ-агентов продавца
 ├── mock_api/
 │   └── main.py          # Локальный платёжный FastAPI с динамическими демо-маршрутами
 ├── agent/

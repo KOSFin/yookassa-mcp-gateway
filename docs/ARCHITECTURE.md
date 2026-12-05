@@ -49,12 +49,15 @@ sequenceDiagram
     end
 ```
 
-### Реестр и HTTP-клиент — [gateway/registry.py](../gateway/registry.py)
-`ToolRegistry` хранит активный словарь `dict[str, Tool]` и выполняет фактические REST-вызовы:
-- перед отправкой запроса аргументы валидируются через `Draft202012Validator`;
-- `snapshot()` создаёт неглубокую копию реестра на время выполнения плана, поэтому параллельный reload не ломает уже запущенную цепочку шагов;
-- заголовки `default_headers` (Basic/Bearer из `GatewayConfig`) накладываются поверх пользовательских аргументов последними;
-- при HTTP-ошибках `4xx/5xx` из JSON-ответа API аккуратно извлекается краткое сообщение (`detail` / `description` / `message` / `error`, до 200 символов).
+### Реестр и кастомные действия продавца — [gateway/registry.py](../gateway/registry.py) и [gateway/actions.py](../gateway/actions.py)
+`ToolRegistry` объединяет два слоя инструментов в одном общем пуле:
+1. **OpenAPI-операции** (`source="openapi"`) — обновляются атомарно через `replace(tools)` при ручном `POST /reload` или фоновом поллинге OpenAPI.
+2. **Кастомные действия продавца** (`source="custom"`, `method="ACTION"`, `path="custom://<name>"`) — создаются любым подключённым агентом через `save_action(...)`, сохраняются `ActionStore` атомарно в `CUSTOM_ACTIONS_DIR/<name>.json` и **не затираются** при обновлении OpenAPI.
+
+- `register_action(action)` проверяет валидность JSON Schema (`type: "object"`), валидирует план с контекстом допустимых `$input`-ключей, запрещает перезапись OpenAPI-операций и обнаруживает прямые и косвенные циклы зависимостей между кастомными действиями через DFS.
+- `snapshot()` создаёт неглубокую копию обоих словарей на время выполнения плана, поэтому параллельный reload или сохранение нового действия не ломает уже запущенную цепочку шагов.
+- `call(name, arguments)` при вызове `custom`-действия проверяет входные аргументы по `input_schema` и рекурсивно запускает его `plan` в `execute_plan(...)` с общим лимитом вызовов `MAX_TOTAL_CALLS = 100` и ограничением глубины `MAX_ACTION_DEPTH = 4`.
+- Для REST-операций (`source="openapi"`) заголовки `default_headers` (Basic/Bearer из `GatewayConfig`) накладываются последними, а при ошибках `4xx/5xx` извлекается краткое сообщение (`detail`/`description`/`message`/`error`, до 200 символов).
 
 ### Гибридный поиск (Regex/фильтры + Code Mode) — [gateway/codemode.py](../gateway/codemode.py)
 
@@ -65,7 +68,7 @@ sequenceDiagram
    - Поиск по `query` идёт по объединённой строке `"{name} {method} {path} {tags} {description}"`.
    - Идеально для быстрого поиска ручек без риска синтаксических ошибок Python у небольших моделей.
 2. **Code Mode (`search_catalog`)** — принимает Python-выражение `code` и выполняет его в изолированном подпроцессе `AsyncMonty` над списком словарей `tools` с ключами:
-   `name`, `description`, `method`, `path`, `tags`, `input_schema`, `response_schema`.
+   `name`, `description`, `method`, `path`, `tags`, `required_args`, `source`, `input_schema`, `response_schema`.
    - Незаменим, когда `include_schemas=True` превышает лимит 16 КиБ (например, `post_payments` в ЮKassa) или модели нужна произвольная проекция / агрегация по каталогу.
 
 Подробности и ограничения см. в разделе «Безопасность».
@@ -77,11 +80,13 @@ sequenceDiagram
 
 Подробнее — в [docs/PLAN_DSL.md](PLAN_DSL.md).
 
-### MCP-сервер — [gateway/main.py](../gateway/main.py) и [gateway/config.py](../gateway/config.py)
-Оборачивает компоненты в `FastMCP` со Streamable HTTP (`/mcp`) и предоставляет операционные маршруты:
-- `GET /health` — статус, активный `spec_hash`, `reload_count`, время последней проверки/ошибки;
-- `GET /catalog` — сводка всех скомпилированных инструментов;
-- `POST /reload` — ручная синхронная перекомпиляция.
+### MCP-сервер и скачиваемый Skill — [gateway/main.py](../gateway/main.py) и [gateway/config.py](../gateway/config.py)
+Оборачивает компоненты в `FastMCP` со Streamable HTTP (`/mcp`), регистрирует 3 метаинструмента (`search`, `execute`, `save_action`), MCP-ресурс `gateway://skill` и предоставляет HTTP-маршруты:
+- `GET /skill` — отдаёт [skills/yookassa-mcp-gateway/SKILL.md](../skills/yookassa-mcp-gateway/SKILL.md);
+- `GET /health` — статус, активный `spec_hash`, счётчики `openapi_tools` / `custom_actions`, время последней проверки/ошибки;
+- `GET /catalog` — сводка всех доступных инструментов (OpenAPI + custom);
+- `GET /actions` и `DELETE /actions/{name}` — просмотр и удаление сохранённых кастомных действий;
+- `POST /reload` — ручная синхронная перекомпиляция OpenAPI.
 
 ### CLI-агент — [agent/main.py](../agent/main.py)
 Минималистичный агент поверх `fastmcp.Client` и `openai.AsyncOpenAI`:
