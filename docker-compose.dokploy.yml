@@ -4,17 +4,17 @@ services:
     build: .
     expose: ["8000"]
     environment:
-      DATA_DIR: /data
-      CUSTOM_ACTIONS_DIR: /data/custom_actions
+      DATA_DIR: ${DATA_DIR:-/data}
+      CUSTOM_ACTIONS_DIR: ${CUSTOM_ACTIONS_DIR:-}
       DEMO_MODE: ${DEMO_MODE:-true}
       OPENAPI_SOURCE: ${OPENAPI_SOURCE:-/app/specs/yookassa.yaml}
-      REST_BASE_URL: ${REST_BASE_URL:-https://api.yookassa.ru/v3}
+      REST_BASE_URL: ${REST_BASE_URL:-http://127.0.0.1:8001}
       OPENAPI_POLL_INTERVAL: ${OPENAPI_POLL_INTERVAL:-5.0}
       HTTP_TIMEOUT_SECS: ${HTTP_TIMEOUT_SECS:-10.0}
       REST_BASIC_AUTH_USER: ${REST_BASIC_AUTH_USER:-}
       REST_BASIC_AUTH_PASSWORD: ${REST_BASIC_AUTH_PASSWORD:-}
       REST_BEARER_TOKEN: ${REST_BEARER_TOKEN:-}
-      UPSTREAM_MCP_URL: ${UPSTREAM_MCP_URL:-https://mcp.yookassa.ru/hackathon}
+      UPSTREAM_MCP_URL: ${UPSTREAM_MCP_URL:-}
       UPSTREAM_MCP_PREFIX: ${UPSTREAM_MCP_PREFIX:-yk_}
       UPSTREAM_MCP_TOKEN: ${UPSTREAM_MCP_TOKEN:-}
       REQUIRE_APPROVAL: ${REQUIRE_APPROVAL:-false}
@@ -23,13 +23,16 @@ services:
       ADMIN_API_KEY: ${ADMIN_API_KEY:-}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
       WEBHOOK_ALLOWED_CIDRS: ${WEBHOOK_ALLOWED_CIDRS:-}
-      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      STRICT_AGENT_AUTH: ${STRICT_AGENT_AUTH:-false}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-false}
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-120}
       DEDUP_WINDOW_SECS: ${DEDUP_WINDOW_SECS:-30}
       MAX_RESPONSE_BYTES: ${MAX_RESPONSE_BYTES:-262144}
       MONTY_MAX_PROCESSES: ${MONTY_MAX_PROCESSES:-2}
     volumes:
-      - gateway_data:/data
+      - gateway_data:${DATA_DIR:-/data}
     networks:
       - dokploy-network
     read_only: true

@@ -217,11 +217,21 @@ def test_demo_dashboard_and_account_header_do_not_grant_mutation_access(tmp_path
                     "health", "status", "demo_mode", "metrics", "mapping_summary", "packs", "actions", "approvals",
                     "policy", "roles", "agents", "webhooks_rules", "webhooks_events", "accounts", "events",
                 }
+                assert dashboard["demo_mode"] is True
+                assert dashboard["health"]["status"] == dashboard["status"]
+                assert dashboard["admin_auth_enabled"] and dashboard["admin_unlocked"]
+                public = (await http.get(url + "/api/dashboard", headers=account)).raise_for_status().json()
+                assert public["admin_auth_enabled"] and not public["admin_unlocked"] and public["agents"] == []
+                assert dashboard["events"] == dashboard["metrics"]["events"]
+                mapping = dashboard["mapping_summary"]
+                assert mapping["count"] == len(mapping["tools"])
+                assert all({"name", "path", "summary"} <= tool.keys() for tool in mapping["tools"])
                 assert dashboard["account_id"] == dashboard["metrics"]["account_id"] == "alice"
                 assert all(item["account_id"] == "alice" for item in dashboard["events"])
                 assert {item["id"] for item in dashboard["accounts"]} == {"alice"}
                 assert dashboard["agents"][0]["name"] == "alice-analyst"
-                assert "token_preview" not in response.text and token not in response.text
+                assert "token_preview" not in response.text and "token_hash" not in response.text
+                assert token not in response.text
                 assert dashboard["actions"] and "_token" not in str(dashboard["actions"])
                 assert response.headers["access-control-allow-origin"] == origin["Origin"]
                 assert "Mcp-Session-Id" in response.headers["access-control-expose-headers"]

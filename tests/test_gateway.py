@@ -692,17 +692,17 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
                 assert redirect.status_code == 307
                 assert redirect.headers["location"] == "/"
                 assert "color-scheme" in ui_resp.text
-                assert "OpenAPI ↔ MCP" in ui_resp.text
+                assert "Инструменты (MCP + API)" in ui_resp.text
                 assert "Репетиция (Dry-Run)" in ui_resp.text
-                assert "Подключение и роли" in ui_resp.text
+                assert "wiz-agent" in ui_resp.text
                 assert "Вебхуки ЮKassa" in ui_resp.text
-                assert "Витрина готовых бизнес-пакетов" in ui_resp.text
-                assert "btn-reset-all" in ui_resp.text
+                assert "packs-grid" in ui_resp.text
+                assert "btn-set-reset-all" in ui_resp.text
                 assert "btn-add-overlay" in ui_resp.text
                 assert "btn-save-custom-role" in ui_resp.text
-                assert "account-select" in ui_resp.text
-                assert "tab-admin" in ui_resp.text
-                assert "account-login-dialog" in ui_resp.text
+                assert 'id="set-account-select"' in ui_resp.text
+                assert "settings-dialog" in ui_resp.text
+                assert "login-submit-btn" in ui_resp.text
                 assert "btn-adm-create-account" in ui_resp.text
 
                 # Playground /api/search, /api/execute, /api/actions

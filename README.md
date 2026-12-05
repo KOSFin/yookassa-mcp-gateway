@@ -97,7 +97,7 @@ YooGate **не заменяет** официальный MCP ЮKassa, а **ус�
 
 Интерфейс построен как единый центр управления для мерчанта, интегратора и администратора стенда:
 
-1. **Обзор (Дашборд)** — агрегированная сводка (`GET /api/dashboard`): экономия токенов и сэкономленные LLM-раунды, статус Official MCP и OpenAPI (SHA-256), быстрый выбор аккаунта мерчанта и переключение `DEMO_MODE`.
+1. **Обзор (Дашборд)** — агрегированная сводка (`GET /api/dashboard`): экономия токенов и сэкономленные LLM-раунды, статус Official MCP и OpenAPI (SHA-256), быстрый выбор аккаунта мерчанта и индикация `DEMO_MODE`.
 2. **Инструменты и паки** — единый каталог **Official MCP (9) + REST API v3 (36) + Custom**, инспектор схем и байт/токенов, конструктор OpenAPI Overlay и установка готовых бизнес-паков в 1 клик (включая **`yookassa_hackathon_pro`** под 9 инструментов `/hackathon`).
 3. **Песочница (`Plan DSL` + `Dry-Run`)** — интерактивный запуск планов и кастомных действий с режимом репетиции `dry_run: true`: до реального списания/возврата показывает карточку последствий (`affected_ids`, `planned_mutations`, `total_amount_minor`, `would_require_approval`).
 4. **Агенты и доступы (RBAC)** — управление встроенными (`analyst`, `support`, `admin`) и кастомными ролями с лимитом суммы, выпуск/отзыв Bearer-токенов, готовый JSON-конфиг для Cursor/Claude и кнопка скачивания `SKILL.md`.
@@ -160,7 +160,7 @@ python3 scripts/benchmark_tokens.py --json
 - **RBAC с runtime-проверкой сумм**: роли (`analyst`, `support`, `admin`, кастомные роли) ограничивают допустимые HTTP-методы, теги, инструменты и максимальную сумму операции `max_amount_minor` — проверка выполняется как до запуска плана, так и **в runtime** после раскрытия динамических ссылок `$ref` / `$item`.
 - **HITL с защитой от гонки (TOCTOU)**: рискованные операции (возвраты, отмены, выплаты, `DELETE`, суммы ≥ `APPROVAL_AMOUNT_THRESHOLD`) перехватываются с фиксацией SHA-256 хэша плана (`plan_hash`). Подтверждение выполняется через атомарный переход состояний **`pending → approved → executing → executed`**, что исключает повторное списание при конкурентных запросах.
 - **`DuplicateGuard` + `Idempotence-Key`**: автоматическая генерация UUID v4 в заголовке `Idempotence-Key` для 14 мутирующих операций ЮKassa + скользящее окно дедупликации (`DEDUP_WINDOW_SECS`) защищают от двойного вызова при ретраях модели.
-- **Защита вебхуков и прокси**: `POST /webhooks/yookassa` поддерживает проверку `WEBHOOK_SECRET`, официальных CIDR-подсетей ЮKassa (`WEBHOOK_ALLOWED_CIDRS=yookassa`) и корректное извлечение клиентского IP за Cloudflare / обратным прокси (`CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP` при `TRUST_PROXY_HEADERS=true`), а также rate-limiter (`RATE_LIMIT_RPM`).
+- **Защита вебхуков и прокси**: `POST /webhooks/yookassa` поддерживает проверку `WEBHOOK_SECRET`, официальных CIDR-подсетей ЮKassa (`WEBHOOK_ALLOWED_CIDRS=yookassa`) и корректное извлечение клиентского IP за Cloudflare / обратным прокси (`X-Forwarded-For` и `CF-Connecting-IP` от доверенных TCP-пиров), а также rate-limiter (`RATE_LIMIT_RPM`).
 - **Режим публичного стенда (`DEMO_MODE`)** и **мультиаккаунтность (`gateway/accounts.py`)**: позволяют жюри и мерчантам изолированно тестировать свои кастомные действия, агентов и метрики под разными никами без риска повредить чужое окружение.
 - **Изоляция Code Mode и защита от SSRF**: Python-выражения в `search(code=...)` выполняются в отдельном процессе `AsyncMonty` (лимиты: 4 КиБ кода, 250 мс CPU, 16 МиБ RAM, без сети и ФС); исходящие REST-запросы идут строго на `REST_BASE_URL` с `follow_redirects=False` и блокировкой `BLOCKED_HEADERS`.
 
@@ -213,7 +213,8 @@ uv run pytest -v
 - Один сервис `gateway` слушает порт **`8000`**, на который Traefik/Dokploy направляет публичный HTTPS-домен (в нашем стенде — `https://yookassa.ruka.me`).
 - Персистентный том `/data` хранит SQLite WAL (`gateway.db`), кастомные действия (`custom_actions/*.json`), OpenAPI Overlay (`_openapi_overlay.json`) и правила вебхуков.
 - Встроенный `HEALTHCHECK` проверяет `GET /ready`.
-- Все ключи (`UPSTREAM_MCP_TOKEN`, `REST_BASIC_AUTH_*`, `ADMIN_API_KEY`, `WEBHOOK_SECRET`, `DEMO_MODE`) задаются через Environment в панели Dokploy.
+- По умолчанию в Compose включён `DEMO_MODE`, REST направлен на loopback, а официальный MCP отключён. Для подключения ЮKassa задайте `REST_BASE_URL` и/или `UPSTREAM_MCP_URL` с соответствующими ключами через Environment в Dokploy.
+- Uvicorn запускается с `--no-proxy-headers`. Если нужны исходные IP за Traefik, задайте IP или CIDR доверенного прокси в `TRUSTED_PROXIES` и настройте прокси на очистку входящих forwarded-заголовков.
 
 ### 3. Деплой готового образа GHCR на VPS (`deploy/vps/`)
 
@@ -240,7 +241,10 @@ uv run pytest -v
 | `DATA_DIR` | — | Каталог персистентности (`/data` → SQLite WAL `gateway.db`, `custom_actions/`) |
 | `WEBHOOK_SECRET` | — | Секрет для проверки входящих вебхуков `POST /webhooks/yookassa` |
 | `WEBHOOK_ALLOWED_CIDRS` | — | Разрешённые подсети вебхуков (`yookassa` разворачивается в официальные CIDR ЮKassa) |
-| `TRUST_PROXY_HEADERS` | `false` | Доверять `CF-Connecting-IP` / `X-Forwarded-For` / `X-Real-IP` за обратным прокси |
+| `STRICT_AGENT_AUTH` | `false` | Требовать ключ агента на MCP вне `DEMO_MODE` |
+| `CORS_ALLOW_ORIGINS` | — | Разрешённые CORS origin через запятую |
+| `TRUSTED_PROXIES` | — | IP и CIDR доверенных TCP-пиров через запятую для обработки `X-Forwarded-For` и `CF-Connecting-IP` |
+| `TRUST_PROXY_HEADERS` | `false` | При отсутствии `TRUSTED_PROXIES` включает обработку proxy-заголовков от loopback и приватных сетей |
 | `RATE_LIMIT_RPM` | `0` | Лимит запросов/мин на `/mcp`, `/api/*`, `/webhooks/yookassa` |
 | `DEDUP_WINDOW_SECS` | `0` | Окно `DuplicateGuard` (в секундах) против повторных мутаций |
 | `REST_BASIC_AUTH_USER` / `PASSWORD` | — | Учётные данные `shopId` / секретный ключ ЮKassa для REST API v3 |

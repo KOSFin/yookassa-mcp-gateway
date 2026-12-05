@@ -1286,19 +1286,29 @@ def create_gateway(
             for event in snapshot["events"]
         ]
         snapshot["events"] = events
+        manager_status = manager.status()
         health_data = project(
-            manager.status(), ("status", "openapi_tools", "upstream_mcp_tools", "overlay_tools", "spec_hash",
+            manager_status, ("status", "openapi_tools", "upstream_mcp_tools", "overlay_tools", "spec_hash",
                                "reload_count", "last_reload_at", "last_checked_at"),
         )
         tools = [
-            project(item, ("name", "source", "method", "tags", "required_args",
+            project(item, ("name", "source", "method", "path", "summary", "tags", "required_args",
                            "covered_by_official_mcp", "official_mcp_tool"))
             for item in target.catalog_summary()
         ]
-        health_data.update(demo_mode=cfg.demo_mode, tools=len(tools), custom_actions=len(target.list_actions()))
+        health_data.update(
+            demo_mode=cfg.demo_mode,
+            tools=len(tools),
+            custom_actions=len(target.list_actions()),
+            openapi_error=bool(manager_status["last_error"]),
+            upstream_configured=bool(cfg.upstream_mcp_url),
+            upstream_unavailable=bool(manager_status["upstream_error"]),
+        )
         return JSONResponse({
             "status": health_data["status"],
             "health": health_data,
+            "admin_auth_enabled": bool(cfg.admin_api_key),
+            "admin_unlocked": admin,
             "demo_mode": cfg.demo_mode,
             "account_id": account_id,
             "metrics": snapshot,
@@ -1313,11 +1323,13 @@ def create_gateway(
             ],
             "policy": {"enabled": policy.enabled, "amount_threshold": policy.amount_threshold},
             "roles": [
-                project(role.to_dict(), ("name", "allowed_methods", "can_save_actions", "max_amount_minor", "builtin"))
+                project(role.to_dict(), ("name", "label", "description", "allowed_methods", "allowed_tools",
+                                         "can_save_actions", "max_amount_minor", "builtin"))
                 for role in agents.all_roles().values()
             ],
             "agents": [
-                project(item, ("id", "role", "account_id", "name", "created_at", "from_env"))
+                project(item, ("id", "role", "account_id", "name", "created_at", "from_env",
+                               "allowed_tools", "denied_tools", "max_amount_minor"))
                 for item in agents.list_agents() if admin and item["account_id"] == account_id
             ],
             "webhooks_rules": [

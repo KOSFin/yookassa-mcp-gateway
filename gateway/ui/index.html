@@ -1569,7 +1569,7 @@
     <!-- ==================== 4. КОНТРОЛЬ И ДОСТУП (HITL) ==================== -->
     <section role="tabpanel" id="panel-control" aria-labelledby="tab-control" class="stack-lg" hidden>
       <div id="control-auth-notice" class="notice-box" hidden>
-        <span>Политика HITL, очередь подтверждений и выпуск ключей агентов защищены ключом администратора (<code class="mono">ADMIN_API_KEY</code>).</span>
+        <span>Для изменения политики HITL, управления подтверждениями и выпуска ключей агентов нужны права администратора.</span>
         <button type="button" class="sm primary" data-open-settings>Ввести ключ в настройках</button>
       </div>
 
@@ -1686,7 +1686,6 @@
                 <th>Агент</th>
                 <th>Роль и ограничения</th>
                 <th>Магазин</th>
-                <th>Токен</th>
                 <th style="width: 110px;">Управление</th>
               </tr>
             </thead>
@@ -2116,6 +2115,7 @@
       activeTab: "tab-overview",
       dashboardApiMode: "unknown", // "unknown" | "unified" | "legacy"
       isRefreshing: false,
+      pendingRefresh: null,
       lastRefreshAt: 0,
       demoMode: false,
 
@@ -2126,7 +2126,7 @@
       packs: [],
       roles: [],
       approvals: [],
-      policy: { enabled: false, amount_threshold: 50000 },
+      policy: { enabled: false, amount_threshold: 10000 },
       agents: [],
       whRules: [],
       whDeliveries: [],
@@ -2194,9 +2194,10 @@
     function rubToMinor(raw) {
       const cleaned = String(raw ?? "").trim().replace(/\s+/g, "").replace(",", ".");
       if (!cleaned) return null;
-      const num = Number(cleaned);
-      if (!Number.isFinite(num) || num < 0) return NaN;
-      return Math.round(num * 100);
+      const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(cleaned);
+      if (!match) return NaN;
+      const minor = Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0"));
+      return Number.isSafeInteger(minor) ? minor : NaN;
     }
 
     function humanizeRiskReason(reason) {
@@ -2212,12 +2213,13 @@
         const body = (args.body && typeof args.body === "object") ? args.body : null;
         const amt = (body && "amount" in body) ? body.amount : ("amount" in args ? args.amount : null);
         if (typeof amt === "number" && Number.isFinite(amt)) {
-          total += Math.round(amt);
+          total += Math.ceil(Math.abs(amt));
           found = true;
-        } else if (amt && typeof amt === "object" && amt.value != null) {
-          const v = Number(String(amt.value).replace(",", "."));
-          if (Number.isFinite(v)) {
-            total += Math.round(v * 100);
+        } else {
+          const value = typeof amt === "string" ? amt : amt?.value;
+          const minor = rubToMinor(value);
+          if (Number.isFinite(minor)) {
+            total += minor;
             found = true;
           }
         }
@@ -2401,55 +2403,48 @@
 
     /* ==================== UNIFIED /api/dashboard + TARGETED LEGACY FETCH ==================== */
     function ingestDashboardPayload(d) {
-      if (!d || typeof d !== "object") return;
-      if (d.health) state.health = d.health;
-      if (d.metrics) state.metrics = d.metrics;
-      if (d.mapping) state.mapping = d.mapping;
+      state.health = { ...d.health, status: d.status };
+      state.demoMode = d.demo_mode;
+      state.adminAuthEnabled = d.admin_auth_enabled;
+      state.adminUnlocked = d.admin_unlocked;
+      setActiveAccount(d.account_id);
+      state.accounts = d.accounts;
+      state.metrics = { ...d.metrics, events: d.events };
+      state.mapping = { ...d.mapping_summary, items: d.mapping_summary.tools };
+      state.actions = d.actions;
+      state.packs = d.packs;
+      state.roles = d.roles;
+      state.approvals = d.approvals;
+      state.policy = d.policy;
+      state.agents = d.agents;
+      state.whRules = d.webhooks_rules;
+      state.whDeliveries = d.webhooks_events;
+    }
 
-      const auth = d.auth || d.auth_status || null;
-      if (auth && typeof auth === "object") {
-        state.adminAuthEnabled = Boolean(auth.admin_auth_enabled);
-        if (typeof auth.admin_unlocked === "boolean") state.adminUnlocked = auth.admin_unlocked;
+    async function refreshDashboardDetails() {
+      const account = selectedAccountId();
+      const query = `?account_id=${encodeURIComponent(account)}`;
+      const jobs = [];
+      if (state.activeTab === "tab-tools") {
+        jobs.push(apiJson(`/mapping${query}`).then((data) => { state.mapping = data; }));
       }
-      if (typeof d.admin_auth_enabled === "boolean") state.adminAuthEnabled = d.admin_auth_enabled;
-      if (typeof d.admin_unlocked === "boolean") state.adminUnlocked = d.admin_unlocked;
-
-      state.demoMode = Boolean(
-        d.demo_mode ||
-        (d.health && d.health.demo_mode) ||
-        (auth && auth.demo_mode)
-      );
-
-      if (d.accounts) {
-        const list = Array.isArray(d.accounts) ? d.accounts : d.accounts.accounts;
-        if (Array.isArray(list) && list.length) state.accounts = list;
+      if (state.activeTab === "tab-scenarios") {
+        jobs.push(apiJson(`/actions${query}`).then((data) => { state.actions = data.actions; }));
       }
-      if (d.actions) {
-        state.actions = Array.isArray(d.actions) ? d.actions : (d.actions.actions || []);
+      if (state.activeTab === "tab-control" && state.approvals.length) {
+        jobs.push(apiOptional("/approvals").then((data) => {
+          if (data) state.approvals = data.approvals.filter((item) => item.account_id === account);
+        }));
       }
-      if (d.packs) {
-        state.packs = Array.isArray(d.packs) ? d.packs : (d.packs.packs || []);
+      if (document.getElementById("settings-dialog").open) {
+        jobs.push(apiJson("/accounts").then((data) => { state.accounts = data.accounts; }));
+        if (state.adminUnlocked) {
+          jobs.push(apiOptional("/admin/accounts").then((data) => { state.adminAccounts = data?.accounts || []; }));
+        } else {
+          state.adminAccounts = [];
+        }
       }
-      if (d.roles) {
-        state.roles = Array.isArray(d.roles) ? d.roles : (d.roles.roles || []);
-      }
-      if (d.approvals !== undefined && d.approvals !== null) {
-        state.approvals = Array.isArray(d.approvals) ? d.approvals : (d.approvals.approvals || []);
-      }
-      if (d.policy && typeof d.policy === "object") {
-        state.policy = d.policy;
-      }
-      if (d.agents !== undefined && d.agents !== null) {
-        state.agents = Array.isArray(d.agents) ? d.agents : (d.agents.agents || []);
-      }
-      const whRules = d.webhook_rules ?? d.wh_rules ?? (d.webhooks && d.webhooks.rules);
-      if (Array.isArray(whRules)) state.whRules = whRules;
-      const whLog = d.webhook_log ?? d.wh_deliveries ?? (d.webhooks && d.webhooks.deliveries);
-      if (Array.isArray(whLog)) state.whDeliveries = whLog;
-      if (d.admin_accounts) {
-        state.adminAccounts = Array.isArray(d.admin_accounts) ? d.admin_accounts : (d.admin_accounts.accounts || []);
-        if (!state.adminAuthEnabled || sessionStorage.getItem("yk_admin_key")) state.adminUnlocked = true;
-      }
+      await Promise.all(jobs);
     }
 
     async function refreshLegacy(forceAll = false) {
@@ -2565,7 +2560,13 @@
     }
 
     async function refreshData({ forceAll = false, silent = true } = {}) {
-      if (state.isRefreshing) return;
+      if (state.isRefreshing) {
+        state.pendingRefresh = {
+          forceAll: forceAll || Boolean(state.pendingRefresh?.forceAll),
+          silent: silent && (state.pendingRefresh?.silent ?? true)
+        };
+        return;
+      }
       state.isRefreshing = true;
       try {
         const acc = selectedAccountId();
@@ -2573,12 +2574,8 @@
           try {
             const unified = await apiJson(`/api/dashboard?account_id=${encodeURIComponent(acc)}`);
             state.dashboardApiMode = "unified";
+            if (selectedAccountId() !== acc) return;
             ingestDashboardPayload(unified);
-            // If settings modal is open and unified payload did not include admin_accounts, fetch it
-            if (document.getElementById("settings-dialog").open && !unified.admin_accounts) {
-              const adm = await apiOptional("/admin/accounts");
-              state.adminAccounts = adm ? (adm.accounts || []) : [];
-            }
           } catch (err) {
             if (err instanceof ApiError && (err.status === 404 || err.status === 405)) {
               state.dashboardApiMode = "legacy";
@@ -2591,6 +2588,7 @@
           await refreshLegacy(forceAll);
         }
 
+        if (state.dashboardApiMode === "unified") await refreshDashboardDetails();
         state.lastRefreshAt = Date.now();
         renderAll();
       } catch (err) {
@@ -2601,6 +2599,11 @@
         }
       } finally {
         state.isRefreshing = false;
+        if (state.pendingRefresh) {
+          const pending = state.pendingRefresh;
+          state.pendingRefresh = null;
+          await refreshData(pending);
+        }
       }
     }
 
@@ -2619,7 +2622,7 @@
       const h = state.health;
       const statusEl = document.getElementById("hdr-status");
       if (h) {
-        if (h.last_error) {
+        if (h.openapi_error || h.last_error || h.status !== "ok") {
           statusEl.className = "badge warn";
           statusEl.innerHTML = `<span class="status-dot"></span><span>Ошибка OpenAPI</span>`;
         } else {
@@ -2687,7 +2690,7 @@
       kpiHitl.textContent = pending > 0 ? `${pending} ожидают` : "0 ожидают";
       kpiHitl.style.color = pending > 0 ? "var(--warn)" : "var(--text)";
 
-      const thrText = formatRubFromMinor(state.policy.amount_threshold ?? 50000);
+      const thrText = formatRubFromMinor(state.policy.amount_threshold ?? 10000);
       document.getElementById("kpi-hitl-sub").innerHTML = state.policy.enabled
         ? `<span class="badge ok">HITL включён</span><span>порог ${escapeHtml(thrText)}</span>`
         : `<span class="badge rest">HITL выключен</span><span>порог ${escapeHtml(thrText)}</span>`;
@@ -2740,6 +2743,12 @@
       document.getElementById("wiz-snippet").textContent = text;
     }
 
+    function officialMcpCoverageBadge(item) {
+      if (!item.covered_by_official_mcp) return "";
+      const tool = item.official_mcp_tool;
+      return `<span class="badge overlap">Покрытие MCP${tool ? `: ${escapeHtml(tool)}` : ""}</span>`;
+    }
+
     function renderToolsTab() {
       const h = state.health;
       const data = state.mapping;
@@ -2748,14 +2757,14 @@
       if (h) {
         const hashShort = h.spec_hash ? h.spec_hash.slice(0, 12) : "—";
         const mcpUrl = h.upstream_mcp_url || "";
-        const mcpBadge = mcpUrl
-          ? (h.upstream_error
+        const mcpBadge = (h.upstream_configured || mcpUrl)
+          ? ((h.upstream_unavailable || h.upstream_error)
               ? `<span class="badge err" title="${escapeHtml(h.upstream_error)}">Официальный MCP: ошибка</span>`
-              : `<span class="badge mcp">Официальный MCP: ${formatInt(h.upstream_mcp_tools || 0)} инстр. (${escapeHtml(mcpUrl)})</span>`)
+              : `<span class="badge mcp">Официальный MCP: ${formatInt(h.upstream_mcp_tools || 0)} инстр.${mcpUrl ? ` (${escapeHtml(mcpUrl)})` : ""}</span>`)
           : `<span class="badge rest">Официальный MCP: не подключён</span>`;
 
         document.getElementById("spec-meta-pills").innerHTML = `
-          <span class="meta-pill">Спецификация: <code class="mono">${escapeHtml(h.source || "specs/yookassa.yaml")}</code></span>
+          <span class="meta-pill">Спецификация: <code class="mono">${escapeHtml(h.source || data?.source_uri || "—")}</code></span>
           <span class="meta-pill">REST API: <code class="mono">${escapeHtml(h.base_url || "—")}</code></span>
           <span class="meta-pill" title="Полный SHA-256: ${escapeHtml(h.spec_hash || "")}">SHA-256: <code class="mono">${escapeHtml(hashShort)}</code></span>
           <span class="meta-pill nums">Перезагрузок: <strong>${formatInt(h.reload_count || 0)}</strong></span>
@@ -2806,7 +2815,7 @@
       const filtered = items.filter((it) => {
         if (state.mapSource !== "all" && it.source !== state.mapSource) return false;
         if (!needle) return true;
-        const hay = `${it.name} ${it.method} ${it.path} ${(it.tags || []).join(" ")} ${it.description || ""}`.toLowerCase();
+        const hay = `${it.name} ${it.method} ${it.path} ${(it.tags || []).join(" ")} ${it.description || it.summary || ""}`.toLowerCase();
         return hay.includes(needle);
       });
 
@@ -2824,13 +2833,14 @@
             : `<span class="badge rest">REST API v3</span>`;
 
         const extraBadges = [
-          item.covered_by_official_mcp ? `<span class="badge overlap" title="Эту операцию также покрывает официальный MCP ЮKassa">Перекрыт MCP</span>` : "",
+          officialMcpCoverageBadge(item),
           item.is_overlay ? `<span class="badge warn">Overlay</span>` : "",
           item.is_new ? `<span class="badge ok">Новый</span>` : ""
         ].filter(Boolean).join(" ");
 
         const mCls = `method-${escapeHtml(item.method || "GET")}`;
-        const desc = (item.description || "").slice(0, 140) + ((item.description || "").length > 140 ? "…" : "");
+        const summary = item.description || item.summary || "";
+        const desc = summary.slice(0, 140) + (summary.length > 140 ? "…" : "");
         const tagsHtml = (item.tags || []).slice(0, 3).map((t) => `<span class="badge rest" style="font-weight:500;">${escapeHtml(t)}</span>`).join(" ");
 
         return `
@@ -2892,7 +2902,7 @@
             <span class="method-pill method-${escapeHtml(item.method)}">${escapeHtml(item.method)}</span>
             <code class="mono">${escapeHtml(item.path)}</code>
             <span class="badge ${item.source === "upstream_mcp" ? "mcp" : item.source === "custom" ? "scenario" : "rest"}">${escapeHtml(sourceLabel)}</span>
-            ${item.covered_by_official_mcp ? `<span class="badge overlap">Перекрыт MCP</span>` : ""}
+            ${officialMcpCoverageBadge(item)}
             ${autoIdemp ? `<span class="badge ok">Auto Idempotence-Key</span>` : ""}
           </div>
           <div>${escapeHtml(item.description || "Описание не указано.")}</div>
@@ -2920,6 +2930,7 @@
             method: item.method,
             path: item.path,
             covered_by_official_mcp: Boolean(item.covered_by_official_mcp),
+            official_mcp_tool: item.official_mcp_tool,
             parameters: item.parameters,
             has_body: item.has_body
           };
@@ -3146,16 +3157,18 @@
     }
 
     function renderControlTab() {
-      const locked = state.adminAuthEnabled && !state.adminUnlocked;
+      const locked = !state.adminUnlocked;
       document.getElementById("control-auth-notice").hidden = !locked;
 
       // HITL toggle & ruble threshold
       const hitlToggle = document.getElementById("hitl-toggle");
+      hitlToggle.disabled = locked;
       hitlToggle.checked = Boolean(state.policy.enabled);
       document.getElementById("hitl-toggle-text").textContent = state.policy.enabled ? "Включено" : "Выключено";
 
       const thrInput = document.getElementById("hitl-threshold-rub");
-      const thrMinor = state.policy.amount_threshold ?? 50000;
+      thrInput.disabled = locked;
+      const thrMinor = state.policy.amount_threshold ?? 10000;
       if (document.activeElement !== thrInput) {
         thrInput.value = minorToRubInput(thrMinor);
       }
@@ -3248,7 +3261,7 @@
       // Active Agents Table
       const agBody = document.getElementById("agents-tbody");
       if (!state.agents.length) {
-        agBody.innerHTML = `<tr><td colspan="5" class="empty-state">Отдельные ключи для ИИ-агентов ещё не выпущены.</td></tr>`;
+        agBody.innerHTML = `<tr><td colspan="4" class="empty-state">Отдельные ключи для ИИ-агентов ещё не выпущены.</td></tr>`;
       } else {
         agBody.innerHTML = state.agents.map((ag) => {
           const rCls = ag.role === "admin" ? "mcp" : ag.role === "support" ? "warn" : "ok";
@@ -3263,7 +3276,6 @@
               <td><strong>${escapeHtml(ag.name)}</strong></td>
               <td><div class="row" style="gap:5px;"><span class="badge ${rCls}">${escapeHtml(ag.role)}</span>${lim}${allowB}${denyB}</div></td>
               <td class="mono text-sec">@${escapeHtml(ag.account_id || "shop_1551443")}</td>
-              <td class="mono text-sec">${escapeHtml(ag.token_preview || "***")}</td>
               <td>${op}</td>
             </tr>
           `;
@@ -3284,7 +3296,7 @@
             <div class="stack-sm">
               <div class="row-between">
                 <strong>${escapeHtml(r.label || r.name)} <span class="mono text-sec">(${escapeHtml(r.name)})</span></strong>
-                <span class="badge ${r.builtin ? "rest" : "mcp"} nums">${formatInt(r.allowed_tools_count || 0)} инстр.</span>
+                ${r.allowed_tools?.length ? `<span class="badge rest nums">${formatInt(r.allowed_tools.length)} инстр.</span>` : ""}
               </div>
               <div class="text-sm text-sec">${escapeHtml(r.description || "Пользовательская роль доступа")}</div>
               <div class="text-sm"><strong>${escapeHtml(limText)}</strong> · save_action: ${r.can_save_actions ? "да" : "нет"}</div>
@@ -3550,6 +3562,9 @@
     }
 
     function renderSandboxTab() {
+      const run = document.getElementById("btn-run-exec");
+      run.disabled = !state.adminUnlocked && !state.demoMode;
+      document.getElementById("btn-run-dryrun").disabled = run.disabled;
       // Role select
       const pgRoleSel = document.getElementById("pg-role-select");
       const prevRole = pgRoleSel.value || "admin";
@@ -3602,7 +3617,7 @@
             <td class="mono nums">${escapeHtml(formatTimeShort(ev.timestamp))}</td>
             <td><span class="badge rest mono">${escapeHtml(ev.kind)}</span></td>
             <td class="mono text-sec" style="max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${escapeHtml(ev.summary || "—")}</td>
-            <td class="text-sm">${escapeHtml(ev.agent_name || "default")} <span class="text-muted">(${escapeHtml(ev.agent_role || "admin")})</span></td>
+            <td class="text-sm">${escapeHtml(ev.agent_name || "—")} ${ev.agent_role ? `<span class="text-muted">(${escapeHtml(ev.agent_role)})</span>` : ""}</td>
             <td class="nums" style="color: var(--ok); font-weight: 600;">+${formatInt(ev.saved_tokens || 0)} ток.</td>
             <td class="nums text-sec">${escapeHtml(ev.duration_ms != null ? `${Math.round(ev.duration_ms)} мс` : "—")}</td>
             <td><span class="badge ${cls}">${escapeHtml(stLabel)}</span></td>
@@ -3677,7 +3692,7 @@
 
       const badge = document.getElementById("admin-status-badge");
       const box = document.getElementById("admin-accounts-box");
-      if (!state.adminAuthEnabled) {
+      if (!state.adminAuthEnabled && state.adminUnlocked) {
         badge.className = "badge ok";
         badge.textContent = "Открытый режим (без ключа)";
         box.hidden = false;
@@ -3687,7 +3702,7 @@
         box.hidden = false;
       } else {
         badge.className = "badge warn";
-        badge.textContent = "Требуется ADMIN_API_KEY";
+        badge.textContent = state.adminAuthEnabled ? "Требуется ADMIN_API_KEY" : "Требуются права администратора";
         box.hidden = true;
       }
 
@@ -4571,7 +4586,7 @@
       state.inspectToolForSandbox = null;
       openInspectModal({
         title: `Событие ${ev.id || ""}`,
-        meta: `${ev.kind} · Агент: ${ev.agent_name || "default"} (${ev.agent_role || "admin"}) · ${ev.duration_ms ?? 0} мс`,
+        meta: `${ev.kind} · Агент: ${ev.agent_name || "—"}${ev.agent_role ? ` (${ev.agent_role})` : ""} · ${ev.duration_ms ?? 0} мс`,
         leftTitle: "Метаданные запроса",
         leftObj: ev,
         rightTitle: "Превью ответа",
