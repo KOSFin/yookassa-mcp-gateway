@@ -1,0 +1,602 @@
+import asyncio
+import json
+import sqlite3
+import tempfile
+from pathlib import Path
+
+import httpx
+import pytest
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from fastmcp import Client
+from jsonschema import Draft202012Validator
+
+from gateway.actions import CustomAction
+from gateway.compiler import compile_openapi
+from gateway.config import GatewayConfig
+from gateway.main import create_gateway
+from gateway.registry import ToolRegistry
+from mock_api.main import create_demo_api
+from tests.test_gateway import call, serve
+
+
+def _build_large_openapi_spec(total_ops: int, *, start_idx: int = 0, extra_tag: str | None = None) -> dict:
+    paths: dict[str, dict] = {}
+    for i in range(start_idx, start_idx + total_ops):
+        mod = i % 15
+        path = f"/v1/mod_{mod}/res_{i}"
+        method = ["get", "post", "patch"][i % 3]
+        tag = extra_tag or f"Tag{mod}"
+
+        op_id = f"op_{tag.lower()}_{i}"
+        if i == 0:
+            op_id = "Payments.Create.V2"
+        elif i in (1, 2):
+            op_id = "dup_op"
+
+        op: dict = {
+            "operationId": op_id,
+            "tags": [tag],
+            "summary": f"Операция #{i} ({method.upper()} {path})",
+            "responses": {
+                "200": {
+                    "description": "OK",
+                    "content": {
+                        "application/json; charset=utf-8": {
+                            "schema": {"$ref": "#/components/schemas/Node"}
+                        }
+                    },
+                }
+            },
+        }
+        if method == "get":
+            op["parameters"] = [
+                {
+                    "name": "filter",
+                    "in": "query",
+                    "style": "deepObject",
+                    "explode": True,
+                    "schema": {"type": "object", "additionalProperties": {"type": "string"}},
+                },
+                {
+                    "name": "ids",
+                    "in": "query",
+                    "schema": {"type": "array", "items": {"type": "string"}},
+                },
+            ]
+        elif method == "post":
+            op["parameters"] = [
+                {"name": "Idempotence-Key", "in": "header", "required": True, "schema": {"type": "string"}}
+            ]
+            op["requestBody"] = {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {
+                            "type": "object",
+                            "properties": {
+                                "amount": {"type": "integer"},
+                                "meta": {"$ref": "#/components/schemas/Meta", "nullable": True},
+                                "bad_regex": {"type": "string", "pattern": "[unclosed"},
+                            },
+                        }
+                    }
+                },
+            }
+        else:
+            op["requestBody"] = {
+                "required": True,
+                "content": {
+                    "application/merge-patch+json": {
+                        "schema": {"type": "object", "properties": {"note": {"type": "string"}}}
+                    }
+                },
+            }
+
+        paths[path] = {method: op}
+
+    # Add malformed/unsupported stubs to confirm resilient skipping without aborting whole catalog
+    paths["/v1/broken-null"] = None  # type: ignore[assignment]
+    paths["/v1/broken-xml"] = {
+        "post": {
+            "operationId": "xml_only_op",
+            "requestBody": {"required": True, "content": {"application/xml": {"schema": {"type": "string"}}}},
+            "responses": {"200": {"description": "OK"}},
+        }
+    }
+    paths["/v1/broken-auth-hdr"] = {
+        "get": {
+            "operationId": "auth_hdr_op",
+            "parameters": [{"name": "Authorization", "in": "header", "required": True, "schema": {"type": "string"}}],
+            "responses": {"200": {"description": "OK"}},
+        }
+    }
+
+    return {
+        "openapi": "3.0.2",
+        "info": {"title": "Large API", "version": "1.0.0"},
+        "paths": paths,
+        "components": {
+            "schemas": {
+                "Meta": {"type": "object", "properties": {"source": {"type": "string"}}},
+                "Node": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "child": {"$ref": "#/components/schemas/Node"},
+                    },
+                },
+            }
+        },
+    }
+
+
+def _create_catchall_rest_app() -> FastAPI:
+    app = FastAPI(telemetry={"tracing": False, "metrics": False, "logs": False})
+
+    @app.api_route("/v1/{rest:path}", methods=["GET", "POST", "PATCH"])
+    async def catchall(rest: str, request: Request) -> JSONResponse:
+        body = None
+        if request.method in {"POST", "PATCH"}:
+            body = await request.json()
+        return JSONResponse({"ok": True, "method": request.method, "path": f"/v1/{rest}", "body": body})
+
+    return app
+
+
+def test_large_dynamic_openapi_150_plus_50_conversion_and_hot_reload():
+    spec_v1 = _build_large_openapi_spec(150)
+    compiled_v1 = compile_openapi(spec_v1)
+    assert len(compiled_v1.tools) == 150
+    assert len(compiled_v1.skipped) == 3
+    tool_names_v1 = {t.name for t in compiled_v1.tools}
+    assert "Payments_Create_V2" in tool_names_v1
+    assert "dup_op" in tool_names_v1
+    for tool in compiled_v1.tools:
+        Draft202012Validator.check_schema(tool.input_schema)
+        if tool.response_schema is not None:
+            Draft202012Validator.check_schema(tool.response_schema)
+
+    async def check():
+        with tempfile.TemporaryDirectory() as tmpdir:
+            spec_path = Path(tmpdir) / "large_spec.json"
+            spec_path.write_text(json.dumps(spec_v1), encoding="utf-8")
+
+            async with (
+                serve(_create_catchall_rest_app()) as api_url,
+                serve(
+                    create_gateway(
+                        str(spec_path),
+                        api_url,
+                        poll_interval_secs=0.15,
+                        custom_actions_dir="",
+                    )
+                ) as gw_url,
+                httpx.AsyncClient() as http,
+                Client(gw_url + "/mcp") as mcp,
+            ):
+                ready = (await http.get(gw_url + "/ready")).raise_for_status().json()
+                assert ready["ready"] is True
+                assert ready["openapi_tools"] == 150
+
+                # Simulate dynamic OpenAPI expansion: remove first 10 ops, add +50 brand new ops -> 190 total
+                spec_v2 = _build_large_openapi_spec(140, start_idx=10)
+                extra_50 = _build_large_openapi_spec(50, start_idx=200, extra_tag="NewTag")
+                spec_v2["paths"].update(extra_50["paths"])
+                spec_path.write_text(json.dumps(spec_v2), encoding="utf-8")
+
+                for _ in range(40):
+                    health = (await http.get(gw_url + "/health")).raise_for_status().json()
+                    if health["tools"] == 190 and health["reload_count"] >= 2:
+                        break
+                    await asyncio.sleep(0.1)
+                else:
+                    raise AssertionError(f"Catalog did not hot-reload to 190 tools: {health}")
+
+                assert len(health["last_diff"]["added"]) == 50
+                assert len(health["last_diff"]["removed"]) == 10
+
+                found = await call(mcp, "search", {"query": "res_249"})
+                assert [t["name"] for t in found["result"]] == ["op_newtag_249"]
+
+                code_found = await call(
+                    mcp,
+                    "search",
+                    {"code": "[t['name'] for t in tools if 'NewTag' in t['tags']]"},
+                )
+                assert len(code_found["result"]) == 50
+
+                # Execute one of the newly dynamically added PATCH ops (203 % 3 == 2 -> PATCH)
+                exec_res = await call(
+                    mcp,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {
+                                    "id": "call_new",
+                                    "tool": "op_newtag_203",
+                                    "arguments": {"body": {"note": "hot-reloaded-patch"}},
+                                }
+                            ],
+                            "return": ["call_new"],
+                        }
+                    },
+                )
+                assert exec_res["call_new"]["ok"] is True
+                assert exec_res["call_new"]["method"] == "PATCH"
+
+    asyncio.run(check())
+
+
+def test_concurrent_search_execute_and_hot_reload_plus_nested_action_restart():
+    async def check():
+        demo = create_demo_api()
+        with tempfile.TemporaryDirectory() as actions_dir:
+            actions_path = Path(actions_dir)
+            # Save nested action where `a_wrapper` alphabetically precedes `z_helper` on disk
+            (actions_path / "a_wrapper.json").write_text(
+                json.dumps(
+                    {
+                        "name": "a_wrapper",
+                        "description": "Calls z_helper",
+                        "tags": ["Custom"],
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {"pid": {"type": "string"}},
+                            "required": ["pid"],
+                        },
+                        "plan": {
+                            "steps": [{"id": "inner", "tool": "z_helper", "arguments": {"pid": {"$input": "pid"}}}],
+                            "return": ["inner"],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (actions_path / "z_helper.json").write_text(
+                json.dumps(
+                    {
+                        "name": "z_helper",
+                        "description": "Fetches payment",
+                        "tags": ["Custom"],
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {"pid": {"type": "string"}},
+                            "required": ["pid"],
+                        },
+                        "plan": {
+                            "steps": [{"id": "p", "tool": "get_payment", "arguments": {"payment_id": {"$input": "pid"}}}],
+                            "return": ["p"],
+                        },
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            async with (
+                serve(demo) as api_url,
+                serve(
+                    create_gateway(
+                        api_url + "/openapi.json",
+                        api_url,
+                        poll_interval_secs=0,
+                        custom_actions_dir=actions_dir,
+                    )
+                ) as gw_url,
+                httpx.AsyncClient() as http,
+                Client(gw_url + "/mcp") as mcp,
+            ):
+                # Topological loader loaded both z_helper and a_wrapper cleanly
+                actions = (await http.get(gw_url + "/actions")).raise_for_status().json()
+                assert {a["name"] for a in actions["actions"]} == {"a_wrapper", "z_helper"}
+
+                wrap_out = await call(
+                    mcp,
+                    "execute",
+                    {"plan": {"steps": [{"id": "w", "tool": "a_wrapper", "arguments": {"pid": "demo-1"}}], "return": ["w"]}},
+                )
+                assert wrap_out["w"]["inner"]["p"]["id"] == "demo-1"
+
+                # Concurrent search + execute + dry_run + dynamic OpenAPI reload mid-flight
+                async def do_search(i: int):
+                    if i % 2 == 0:
+                        return await call(mcp, "search", {"query": "payment"})
+                    return await call(mcp, "search", {"code": "[t['name'] for t in tools[:3]]"})
+
+                async def do_exec(i: int):
+                    return await call(
+                        mcp,
+                        "execute",
+                        {
+                            "dry_run": (i % 3 == 0),
+                            "plan": {
+                                "steps": [{"id": "p", "tool": "get_payment", "arguments": {"payment_id": "demo-2"}}],
+                                "return": ["p"],
+                            },
+                        },
+                    )
+
+                async def do_reload(i: int):
+                    await http.post(
+                        api_url + "/_demo/add-custom-route",
+                        json={"path": f"/dyn/check_{i}", "operation_id": f"dyn_check_{i}", "summary": "Dyn"},
+                    )
+                    return (await http.post(gw_url + "/reload")).raise_for_status().json()
+
+                results = await asyncio.gather(
+                    *[do_search(i) for i in range(8)],
+                    *[do_exec(i) for i in range(8)],
+                    *[do_reload(i) for i in range(3)],
+                )
+                assert len(results) == 19
+
+    asyncio.run(check())
+
+
+def test_sqlite_persistence_across_restart_and_no_plaintext_token():
+    async def check():
+        demo = create_demo_api()
+        with tempfile.TemporaryDirectory() as data_dir:
+            async with serve(demo) as api_url:
+                cfg = GatewayConfig(
+                    openapi_source=api_url + "/openapi.json",
+                    rest_base_url=api_url,
+                    poll_interval_secs=0,
+                    data_dir=data_dir,
+                )
+
+                # Phase 1: create agent, enable HITL, queue an approval, install pack & deliver webhook
+                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http, Client(gw_url + "/mcp") as mcp:
+                    created = (
+                        await http.post(gw_url + "/agents", json={"name": "persisted-support", "role": "support"})
+                    ).raise_for_status().json()
+                    support_token = created["token"]
+
+                    (await http.post(gw_url + "/policy", json={"enabled": True, "amount_threshold": 5000})).raise_for_status()
+                    blocked = await call(
+                        mcp,
+                        "execute",
+                        {
+                            "plan": {
+                                "steps": [
+                                    {"id": "ref", "tool": "create_refund", "arguments": {"body": {"payment_id": "demo-1", "reason": "persist"}}}
+                                ],
+                                "return": ["ref"],
+                            }
+                        },
+                    )
+                    assert blocked["status"] == "approval_required"
+                    approval_id = blocked["approval_id"]
+
+                    (await http.post(gw_url + "/packs/shop_starter/install")).raise_for_status()
+                    (
+                        await http.post(
+                            gw_url + "/webhooks/rules",
+                            json={
+                                "event": "payment.waiting_for_capture",
+                                "action_name": "capture_if_pending",
+                                "argument_mapping": {"payment_id": "object.id"},
+                            },
+                        )
+                    ).raise_for_status()
+                    (
+                        await http.post(
+                            gw_url + "/webhooks/yookassa",
+                            json={"type": "notification", "event": "payment.waiting_for_capture", "object": {"id": "demo-3"}},
+                        )
+                    ).raise_for_status()
+
+                # Verify SQLite file never contains plaintext token
+                db_path = Path(data_dir) / "gateway.db"
+                assert support_token.encode("utf-8") not in db_path.read_bytes()
+                conn = sqlite3.connect(str(db_path))
+                assert conn.execute("SELECT COUNT(*) FROM agents").fetchone()[0] == 1
+                conn.close()
+
+                # Phase 2: fresh gateway process reusing same DATA_DIR
+                async with serve(create_gateway(config=cfg)) as gw_url2, httpx.AsyncClient() as http2:
+                    auth_st = (await http2.get(gw_url2 + "/auth/status")).raise_for_status().json()
+                    assert auth_st["persistence_enabled"] is True
+
+                    pol = (await http2.get(gw_url2 + "/policy")).raise_for_status().json()
+                    assert pol == {"enabled": True, "amount_threshold": 5000}
+
+                    # Existing support token still authenticates and sees support scope
+                    async with Client(gw_url2 + "/mcp", auth=support_token) as support_mcp:
+                        listed = await call(support_mcp, "search", {})
+                        assert all(t["method"] in {"GET", "POST", "ACTION"} for t in listed["result"])
+
+                    # Queued HITL approval survived restart and executes cleanly
+                    approved = (await http2.post(gw_url2 + f"/approvals/{approval_id}/approve")).raise_for_status().json()
+                    assert approved["approval"]["status"] == "executed"
+
+                    # Webhook log & metrics survived restart
+                    wh_log = (await http2.get(gw_url2 + "/webhooks/log")).raise_for_status().json()
+                    assert len(wh_log["deliveries"]) == 1
+                    metrics = (await http2.get(gw_url2 + "/metrics")).raise_for_status().json()
+                    assert metrics["totals"]["execute_calls"] >= 1
+                    assert len(metrics["events"]) >= 2
+
+    asyncio.run(check())
+
+
+def test_admin_auth_webhook_security_rate_limit_and_headers():
+    async def check():
+        demo = create_demo_api()
+        async with serve(demo) as api_url:
+            cfg = GatewayConfig(
+                openapi_source=api_url + "/openapi.json",
+                rest_base_url=api_url,
+                poll_interval_secs=0,
+                admin_api_key="adm-secret-999",
+                webhook_secret="wh-secret-42",
+                webhook_allowed_cidrs="yookassa",
+                trust_proxy_headers=True,
+                rate_limit_rpm=5,
+            )
+            async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http:
+                # Public health/ready/ui work without admin key and carry security headers
+                ready = await http.get(gw_url + "/ready")
+                assert ready.status_code == 200
+                assert ready.headers["x-content-type-options"] == "nosniff"
+                assert ready.headers["x-frame-options"] == "DENY"
+                assert ready.headers["x-request-id"]
+
+                # Management endpoints require X-Admin-Key
+                assert (await http.get(gw_url + "/agents")).status_code == 401
+                assert (await http.post(gw_url + "/policy", json={"enabled": True})).status_code == 401
+                assert (await http.post(gw_url + "/reload")).status_code == 401
+                assert (await http.post(gw_url + "/api/execute", json={"steps": [], "return": []})).status_code == 401
+
+                adm_hdrs = {"X-Admin-Key": "adm-secret-999", "X-Forwarded-For": "10.1.1.1"}
+                (await http.post(gw_url + "/packs/shop_starter/install", headers=adm_hdrs)).raise_for_status()
+                (
+                    await http.post(
+                        gw_url + "/webhooks/rules",
+                        headers=adm_hdrs,
+                        json={
+                            "event": "payment.waiting_for_capture",
+                            "action_name": "capture_if_pending",
+                            "argument_mapping": {"payment_id": "object.id"},
+                        },
+                    )
+                ).raise_for_status()
+
+                wh_body = {"type": "notification", "event": "payment.waiting_for_capture", "object": {"id": "demo-3"}}
+                # Blocked when secret wrong
+                r_bad_sec = await http.post(
+                    gw_url + "/webhooks/yookassa",
+                    headers={"X-Webhook-Secret": "wrong", "X-Forwarded-For": "185.71.76.10"},
+                    json=wh_body,
+                )
+                assert r_bad_sec.status_code == 403
+
+                # Blocked when IP is outside YooKassa CIDRs
+                r_bad_ip = await http.post(
+                    gw_url + "/webhooks/yookassa",
+                    headers={"X-Webhook-Secret": "wh-secret-42", "X-Forwarded-For": "1.2.3.4"},
+                    json=wh_body,
+                )
+                assert r_bad_ip.status_code == 403
+
+                # Allowed from official YooKassa CIDR with secret
+                r_ok = await http.post(
+                    gw_url + "/webhooks/yookassa?secret=wh-secret-42",
+                    headers={"X-Forwarded-For": "185.71.76.10"},
+                    json=wh_body,
+                )
+                assert r_ok.status_code == 200
+                assert r_ok.json()["matched_rules"] == 1
+
+                # Rate limiting on /api/search for a clean client IP (rpm=5)
+                rl_hdrs = {"X-Admin-Key": "adm-secret-999", "X-Forwarded-For": "10.99.99.99"}
+                for _ in range(5):
+                    assert (await http.post(gw_url + "/api/search", headers=rl_hdrs, json={})).status_code == 200
+                limited = await http.post(gw_url + "/api/search", headers=rl_hdrs, json={})
+                assert limited.status_code == 429
+                assert int(limited.headers["retry-after"]) >= 1
+
+    asyncio.run(check())
+
+
+def test_actionable_errors_duplicate_guard_get_retry_and_response_truncation():
+    spec = {
+        "openapi": "3.0.2",
+        "paths": {
+            "/payments/{id}": {
+                "get": {
+                    "operationId": "get_payment",
+                    "parameters": [{"name": "id", "in": "path", "required": True, "schema": {"type": "string"}}],
+                    "responses": {"200": {"description": "OK"}},
+                }
+            },
+            "/payments": {
+                "post": {
+                    "operationId": "create_payment",
+                    "parameters": [
+                        {"name": "Idempotence-Key", "in": "header", "required": True, "schema": {"type": "string"}}
+                    ],
+                    "requestBody": {"required": True, "content": {"application/json": {"schema": {"type": "object"}}}},
+                    "responses": {"200": {"description": "OK"}},
+                }
+            },
+            "/huge": {
+                "get": {"operationId": "list_huge", "responses": {"200": {"description": "OK"}}}
+            },
+        },
+    }
+
+    counts = {"get_flaky": 0, "post": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/payments/flaky":
+            counts["get_flaky"] += 1
+            if counts["get_flaky"] <= 2:
+                return httpx.Response(503, json={"description": "Temporary outage"})
+            return httpx.Response(200, json={"id": "flaky", "status": "succeeded"})
+        if request.url.path == "/huge":
+            return httpx.Response(200, json=[{"id": f"item-{i}", "payload": "x" * 120} for i in range(800)])
+        if request.url.path == "/payments" and request.method == "POST":
+            counts["post"] += 1
+            body = json.loads(request.content.decode("utf-8"))
+            amt = body.get("amount")
+            if amt == 111:
+                return httpx.Response(503, json={"description": "Downstream error"})
+            if amt == 400:
+                return httpx.Response(400, json={"code": "invalid_request", "parameter": "amount", "description": "Bad amount"})
+            if amt == 401:
+                return httpx.Response(401, json={"description": "Unauthorized"})
+            if amt == 404:
+                return httpx.Response(404, json={"description": "Not found"})
+            return httpx.Response(201, json={"id": f"pay-{counts['post']}", "amount": amt})
+        return httpx.Response(404, json={"detail": "unknown"})
+
+    async def check():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            registry = ToolRegistry(
+                "http://api.test",
+                http,
+                dedup_window_secs=30.0,
+                max_response_bytes=8192,
+            )
+            registry.replace(compile_openapi(spec).tools)
+
+            # Safe GET automatically retries transient 503 x2 -> 200
+            ok_get = await registry.call("get_payment", {"id": "flaky"})
+            assert ok_get["id"] == "flaky"
+            assert counts["get_flaky"] == 3
+
+            # Non-idempotent POST does NOT retry on 503
+            with pytest.raises(ValueError, match="Временная ошибка внешнего API"):
+                await registry.call("create_payment", {"body": {"amount": 111}})
+            assert counts["post"] == 1
+
+            # Actionable hints on 400 / 401 / 404
+            with pytest.raises(ValueError, match=r"\[parameter=amount\].*search\(names="):
+                await registry.call("create_payment", {"body": {"amount": 400}})
+            with pytest.raises(ValueError, match="учётные данные"):
+                await registry.call("create_payment", {"body": {"amount": 401}})
+            with pytest.raises(ValueError, match="GET/list"):
+                await registry.call("create_payment", {"body": {"amount": 404}})
+
+            # Large list response truncated safely under budget
+            huge = await registry.call("list_huge", {})
+            assert huge["_truncated"] is True
+            assert huge["total_items"] == 800
+            assert 0 < len(huge["items"]) < 800
+
+            # Duplicate mutation guard blocks accidental identical retry without explicit Idempotence-Key
+            first = await registry.call("create_payment", {"body": {"amount": 2500}})
+            assert first["id"].startswith("pay-")
+            with pytest.raises(ValueError, match="повторный изменяющий вызов"):
+                await registry.call("create_payment", {"body": {"amount": 2500}})
+
+            # Explicit Idempotence-Key bypasses DuplicateGuard cleanly
+            explicit = await registry.call(
+                "create_payment",
+                {"Idempotence-Key": "manual-key-2", "body": {"amount": 2500}},
+            )
+            assert explicit["id"].startswith("pay-")
+
+    asyncio.run(check())
