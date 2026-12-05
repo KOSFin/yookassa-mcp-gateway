@@ -7,7 +7,7 @@ description: Инструкция для ИИ-ассистентов по раб
 
 Ты подключён к **YooGate MCP** — программируемому MCP-шлюзу поверх **официального MCP ЮKassa (`https://mcp.yookassa.ru/hackathon`)** и **REST API v3 ЮKassa (`specs/yookassa.yaml`)**.
 
-Вместо 45 отдельных схем шлюз отдаёт тебе всего **3 метаинструмента**:
+Вместо 45 отдельных схем шлюз отдаёт тебе всего **3 метаинструмента** (на публичном стенде это 1 692 токена `tools/list` вместо 102 066, 98,3% экономии):
 
 1. **`search(...)`** — найти нужные инструменты официального MCP ЮKassa, операции OpenAPI REST API v3 и сохранённые кастомные действия мерчанта.
 2. **`execute(plan, dry_run=false, approval_id=null)`** — выполнить одиночный вызов, цепочку (`$ref`, `$template`), цикл (`for_each`) или условный сценарий (`when`) за **1 запрос**, с поддержкой безопасной репетиции `dry_run`.
@@ -25,7 +25,7 @@ description: Инструкция для ИИ-ассистентов по раб
 
 В каталоге YooGate присутствуют одновременно **9 инструментов официального MCP ЮKassa** и **36 операций OpenAPI REST API v3**.
 
-1. **Всегда используй инструменты Official MCP (`source: "upstream_mcp"`, тег `Official MCP`)** для всех операций, которые они покрывают — **не вызывай дублирующие REST-методы** (`post_payments`, `get_payments`, `post_invoices`, `post_refunds`, `get_refunds`, `get_receipts`), если доступен соответствующий инструмент Official MCP.
+1. **Всегда используй инструменты Official MCP (`source: "upstream_mcp"`, тег `Official MCP`)** для всех операций, которые они покрывают — **не вызывай дублирующие REST-методы** (`post_payments`, `get_payments`, `post_invoices`, `post_refunds`, `get_refunds`, `get_receipts`), если доступен соответствующий инструмент Official MCP. REST-операции и инструменты MCP различай по полю `source` в выдаче `search`.
 2. **Используй операции REST API v3 (`source: "openapi"`)** только для **27 дополнительных методов**, которых нет в Official MCP: двухстадийное подтверждение/отмена (`post_payments_payment_id_capture`, `post_payments_payment_id_cancel`), выплаты (`payouts`, `payouts/search`), сделки (`deals`), вебхуки (`/webhooks`), настройки магазина (`/me`), самозанятые (`self_employed`), персональные данные (`personal_data`).
 3. **Имена инструментов всегда проверяй через `search(...)`** — если на шлюзе задан `UPSTREAM_MCP_PREFIX` (например, `yk_` или `mcp_`), используй точное имя из выдачи `search`.
 
@@ -35,13 +35,15 @@ description: Инструкция для ИИ-ассистентов по раб
 | --- | --- |
 | `create_payment` | Создание платежа с подтверждением (`redirect`), **фискальным чеком 54-ФЗ (`receipt`)**, двухстадийной оплатой (`capture: false`), **сохранением способа оплаты (`save_payment_method: true`)** и **автоплатежом по `payment_method_id`** |
 | `get_payment` | Детали и актуальный статус платежа по `payment_id` (включая `payment_method.id` для автоплатежей) |
-| `get_payments_list` | Список платежей с фильтрами по `status`, датам (`created_at_*`, `captured_at_*`), `payment_method`, `limit`, `cursor` |
+| `get_payments` | Список платежей с фильтрами по `status`, датам (`created_at_*`, `captured_at_*`), `payment_method`, `limit`, `cursor` |
 | `create_invoice` | Выставление счёта на оплату с корзиной `cart`, параметрами платежа (`payment_data`, включая чек 54-ФЗ) и `expires_at` (ISO 8601 UTC) |
 | `get_invoice` | Статус, ссылка на оплату и связанный `payment_id` по `invoice_id` |
 | `create_refund` | Полный или частичный возврат средств по `payment_id` с поддержкой **чека возврата 54-ФЗ (`receipt`)** |
 | `get_refund` | Статус и детали возврата по `refund_id` |
-| `get_refunds_list` | Список возвратов с фильтрами по `payment_id`, `status`, датам, `limit`, `cursor` |
+| `get_refunds` | Список возвратов с фильтрами по `payment_id`, `status`, датам, `limit`, `cursor` |
 | `get_receipts` | Список фискальных чеков 54-ФЗ с фильтрами по `payment_id`, `refund_id`, `status`, датам, `limit`, `cursor` |
+
+> **Имена списков.** Живой `tools/list` на `https://mcp.yookassa.ru/hackathon` отдаёт `get_payments` и `get_refunds`. В документации хакатона они называются `get_payments_list` и `get_refunds_list`; шлюз сопоставляет оба варианта при сборке демо-планов, паков и карты покрытия. В своих планах всегда используй точное имя из выдачи `search` (на публичном стенде инструменты MCP идут с префиксом `yk_`, например `yk_get_payments`).
 
 > **Подсказка по 54-ФЗ:** если магазин работает с онлайн-кассой (54-ФЗ), передавай объект `receipt` (`customer.email` или `customer.phone` + `items` с `description`, `amount`, `vat_code`, `quantity`) прямо в `create_payment`, `create_invoice` (`payment_data.receipt`) или `create_refund`.
 
@@ -125,7 +127,7 @@ description: Инструкция для ИИ-ассистентов по раб
     "steps": [
       {
         "id": "payments",
-        "tool": "get_payments_list",
+        "tool": "get_payments",
         "arguments": {"status": "succeeded", "limit": 5}
       },
       {
@@ -236,7 +238,7 @@ description: Инструкция для ИИ-ассистентов по раб
     "steps": [
       {"id": "payment", "tool": "get_payment", "arguments": {"payment_id": {"$input": "payment_id"}}},
       {"id": "receipts", "tool": "get_receipts", "arguments": {"payment_id": {"$input": "payment_id"}}},
-      {"id": "refunds", "tool": "get_refunds_list", "arguments": {"payment_id": {"$input": "payment_id"}}}
+      {"id": "refunds", "tool": "get_refunds", "arguments": {"payment_id": {"$input": "payment_id"}}}
     ],
     "return": ["payment", "receipts", "refunds"]
   }
@@ -252,5 +254,5 @@ description: Инструкция для ИИ-ассистентов по раб
   - **`support`** — чтение, создание платежей/счетов/чеков и возвраты в рамках лимита суммы (под контролем HITL); выплаты, вебхуки и настройки заблокированы.
   - **`admin`** — полный доступ к каталогу и созданию кастомных действий (`save_action`).
 - Если операция запрещена ролью или превышает лимит суммы `max_amount_minor` (проверяется в runtime), не повторяй запрещённый вызов в цикле — честно сообщи пользователю об ограничении.
-- Если `execute` вернул `{"status": "approval_required", "approval_id": "..."}`, **передай `approval_id` пользователю**, чтобы он подтвердил операцию в веб-дашборде `/ui` (раздел «Безопасность и аудит»), после чего при необходимости вызови `execute` с тем же планом и полученным `approval_id`.
+- Если `execute` вернул `{"status": "approval_required", "approval_id": "..."}`, **передай `approval_id` пользователю**, чтобы он подтвердил операцию в веб-кабинете шлюза (раздел «Подтверждения HITL»), после чего при необходимости вызови `execute` с тем же планом и полученным `approval_id`.
 - Никогда не запрашивай и не угадывай `shopId` или секретные ключи ЮKassa — шлюз инжектирует их на сервере сам.

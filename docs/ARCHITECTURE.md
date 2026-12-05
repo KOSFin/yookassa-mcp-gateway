@@ -6,15 +6,15 @@
 
 ## 1. Общая схема взаимодействия
 
-![Архитектура YooGate MCP](assets/architecture.svg)
+![Архитектура YooGate MCP](assets/architecture.png)
 
 YooGate MCP работает как единая точка входа по протоколу **MCP Streamable HTTP (`/mcp`)** и объединяет три слоя инструментов в одном каталоге:
 
-1. **Официальный MCP ЮKassa (`source="upstream_mcp"`, тег `Official MCP`)** — подключается к `https://mcp.yookassa.ru/hackathon` (9 инструментов: `create_payment`, `get_payment`, `get_payments_list`, `create_invoice`, `get_invoice`, `create_refund`, `get_refund`, `get_refunds_list`, `get_receipts`). Имеет **приоритет** над дублирующимися операциями REST API v3.
+1. **Официальный MCP ЮKassa (`source="upstream_mcp"`, тег `Official MCP`)** — подключается к `https://mcp.yookassa.ru/hackathon` (9 инструментов: `create_payment`, `get_payment`, `get_payments`, `create_invoice`, `get_invoice`, `create_refund`, `get_refund`, `get_refunds`, `get_receipts`; имена `get_payments_list` / `get_refunds_list` из документации хакатона резолвятся как алиасы). Имеет **приоритет** над дублирующимися операциями REST API v3.
 2. **REST API v3 ЮKassa (`source="openapi"`)** — компилируется на лету из внешней спецификации [`specs/yookassa.yaml`](../specs/yookassa.yaml) (36 операций, включая 27 дополнительных методов: двухстадийный `capture`/`cancel`, выплаты, сделки, вебхуки, настройки магазина и др.) + опциональный Dynamic OpenAPI Overlay (`_openapi_overlay.json`).
 3. **Кастомные действия мерчанта (`source="custom"`)** — составные многошаговые сценарии, созданные агентами через `save_action(...)` или установленные из бизнес-паков (`gateway/packs.py`), изолированные по аккаунтам (`gateway/accounts.py`).
 
-В `tools/list` языковая модель всегда видит только **3 метаинструмента** (`search`, `execute`, `save_action` — **1 415 токенов** вместо **93 895 токенов** для 45 инструментов).
+В `tools/list` языковая модель всегда видит только **3 метаинструмента** (`search`, `execute`, `save_action`). На живом стенде это **1 692 токена** вместо **102 066** для 45 инструментов (98,3% экономии); офлайн-замер `scripts/benchmark_tokens.py` по статическому снимку схем даёт 1 415 вместо 93 892.
 
 ---
 
@@ -103,7 +103,7 @@ sequenceDiagram
 - **`GatewayMetrics`**: детерминированный расчёт байт/токенов, сэкономленных LLM-раундов и журнал событий с разбивкой по аккаунтам (`account_id`) и ролям агентов.
 - **`GatewayStorage`**: SQLite в режиме WAL (`/data/gateway.db`) для агентов (SHA-256 хэши), аккаунтов, HITL-заявок, политики, правил вебхуков, метрик и журнала аудита.
 - **HTTP и UI-маршруты (`gateway/main.py`)**:
-  - `GET /ui` (редирект с `/`) — обновлённый светлый интерфейс в стиле ЮKassa из **5 разделов**: *Обзор*, *Инструменты и паки*, *Песочница (Plan DSL + Dry-Run)*, *Агенты и доступы (RBAC)*, *Безопасность и аудит (HITL + Вебхуки)*.
+  - `GET /` (редирект с `/ui`) — модульный веб-кабинет (`gateway/ui/index.html` + `styles.css` + `app.js`, статика отдаётся через `/assets/*`) на дизайн-языке ЛК ЮKassa из **10 разделов**: Главная, Подтверждения HITL, Журнал, Подключение MCP, Инструменты, Сценарии, Песочница, Вебхуки, Доступ и роли, О шлюзе и OpenAPI. 1-клик демо — `POST /api/demo/run`, симулятор вебхуков — `POST /webhooks/simulate` (только администратор, все правила принудительно в `dry_run`).
   - `GET /api/dashboard` — единый агрегированный снимок для быстрого рендера UI (статус, метрики, каталог, роли, паки, политика, `demo_mode`).
   - `GET /ready` и `GET /health` — readiness/liveness пробы (для Dokploy/Docker `HEALTHCHECK`).
   - `GET /skill` и MCP-ресурс `gateway://skill` — скачиваемый [`SKILL.md`](../skills/yookassa-mcp-gateway/SKILL.md).
