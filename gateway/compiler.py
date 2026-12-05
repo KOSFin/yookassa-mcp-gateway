@@ -3,7 +3,7 @@
 import asyncio
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -11,6 +11,7 @@ from urllib.parse import unquote
 import httpx
 import yaml
 from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
 
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 PATH_PARAMETER = re.compile(r"\{([^{}]+)\}")
@@ -195,14 +196,20 @@ class Schemas:
                 self.definitions[key] = self.convert(pointer(self.document, ref))
             key = self.names[ref].replace("~", "~0").replace("/", "~1")
             if self.openapi_30:
-                return {"$ref": f"#/$defs/{key}"}
+                nullable = bool(result.pop("nullable", False))
+                ref_schema = {"$ref": f"#/$defs/{key}"}
+                if nullable:
+                    return {"anyOf": [ref_schema, {"type": "null"}]}
+                return ref_schema
             result["$ref"] = f"#/$defs/{key}"
         for key in ("properties", "patternProperties", "dependentSchemas", "$defs"):
-            if key in result:
-                result[key] = {name: self.convert(item) for name, item in result[key].items()}
+            val = result.get(key)
+            if isinstance(val, dict):
+                result[key] = {name: self.convert(item) for name, item in val.items()}
         for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
-            if key in result:
-                result[key] = [self.convert(item) for item in result[key]]
+            val = result.get(key)
+            if isinstance(val, list):
+                result[key] = [self.convert(item) for item in val]
         for key in (
             "items",
             "additionalProperties",
@@ -215,7 +222,7 @@ class Schemas:
             "unevaluatedProperties",
             "unevaluatedItems",
         ):
-            if key in result:
+            if key in result and isinstance(result[key], (dict, bool)):
                 result[key] = self.convert(result[key])
         if "pattern" in result and isinstance(result["pattern"], str):
             try:
@@ -242,12 +249,30 @@ class Schemas:
         return schema
 
 
+def _pick_json_media(content: dict | None) -> dict | None:
+    if not isinstance(content, dict):
+        return None
+    if isinstance(content.get("application/json"), dict):
+        return content["application/json"]
+    for media_type, entry in content.items():
+        if not isinstance(media_type, str) or not isinstance(entry, dict):
+            continue
+        mime = media_type.split(";", 1)[0].strip().lower()
+        if mime == "application/json" or (mime.startswith("application/") and mime.endswith("+json")):
+            return entry
+    return None
+
+
 def response_schema(document: dict, operation: dict) -> dict | bool | None:
-    for status, entry in sorted(operation.get("responses", {}).items(), key=lambda item: str(item[0])):
-        if not re.fullmatch(r"2(?:\d\d|XX)", str(status)):
+    responses = operation.get("responses")
+    if not isinstance(responses, dict):
+        return None
+    for status, entry in sorted(responses.items(), key=lambda item: str(item[0])):
+        if not re.fullmatch(r"2(?:\d\d|XX)", str(status)) or not isinstance(entry, dict):
             continue
         response = resolve(document, entry)
-        schema = response.get("content", {}).get("application/json", {}).get("schema")
+        media = _pick_json_media(response.get("content"))
+        schema = media.get("schema") if isinstance(media, dict) else None
         if schema is not None:
             schemas = Schemas(document)
             return schemas.finish(schemas.convert(schema))
@@ -261,10 +286,16 @@ def compile_operation(document: dict, path: str, method: str, item: dict, operat
         raise ValueError(f"Invalid operation path: {path}")
 
     fallback_name = re.sub(r"[^a-zA-Z0-9]+", "_", f"{method}{path}").strip("_").lower()
-    name = operation.get("operationId") or fallback_name
+    raw_op_id = operation.get("operationId")
+    if isinstance(raw_op_id, str) and raw_op_id.strip():
+        sanitized_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_op_id).strip("_")
+        name = sanitized_id or fallback_name
+    else:
+        name = fallback_name
     summary = str(operation.get("summary") or "")
-    tags = tuple(str(tag) for tag in operation.get("tags", []) if isinstance(tag, str))
-    description = summary or operation.get("description") or f"{method.upper()} {path}"
+    raw_tags = operation.get("tags")
+    tags = tuple(str(tag) for tag in raw_tags if isinstance(tag, str)) if isinstance(raw_tags, list) else ()
+    description = summary or str(operation.get("description") or "") or f"{method.upper()} {path}"
 
     schemas = Schemas(document)
     properties: dict[str, Any] = {}
@@ -273,8 +304,10 @@ def compile_operation(document: dict, path: str, method: str, item: dict, operat
 
     body = operation.get("requestBody")
     if body is not None:
+        if not isinstance(body, dict):
+            raise Unsupported("Invalid requestBody definition")
         body = resolve(document, body)
-        media = body.get("content", {}).get("application/json")
+        media = _pick_json_media(body.get("content"))
         if media is None:
             raise Unsupported("Request body must support application/json")
         properties["body"] = schemas.convert(media.get("schema", {}))
@@ -282,7 +315,11 @@ def compile_operation(document: dict, path: str, method: str, item: dict, operat
             required.append("body")
 
     merged = {}
-    for entry in [*item.get("parameters", []), *operation.get("parameters", [])]:
+    item_params = item.get("parameters") if isinstance(item.get("parameters"), list) else []
+    op_params = operation.get("parameters") if isinstance(operation.get("parameters"), list) else []
+    for entry in [*item_params, *op_params]:
+        if not isinstance(entry, dict):
+            continue
         parameter = resolve(document, entry)
         merged[parameter["in"], parameter["name"]] = parameter
 
@@ -381,19 +418,41 @@ def compile_operation(document: dict, path: str, method: str, item: dict, operat
 
 
 def compile_openapi(document: dict) -> Compilation:
-    tools = {}
-    skipped = {}
-    for path, item in document["paths"].items():
-        item = resolve(document, item)
+    tools: dict[str, Tool] = {}
+    skipped: dict[str, str] = {}
+    for path, raw_item in document["paths"].items():
+        if not isinstance(raw_item, dict):
+            skipped[str(path)] = "Invalid path item definition"
+            continue
+        try:
+            item = resolve(document, raw_item)
+        except (Unsupported, ValueError, KeyError, TypeError) as exc:
+            skipped[str(path)] = str(exc)
+            continue
+        if not isinstance(item, dict):
+            skipped[str(path)] = "Invalid resolved path item"
+            continue
         for method, operation in item.items():
-            if method not in METHODS:
+            if not isinstance(method, str) or method.lower() not in METHODS:
+                continue
+            method_lc = method.lower()
+            op_key = f"{method_lc.upper()} {path}"
+            if not isinstance(operation, dict):
+                skipped[op_key] = "Invalid operation definition"
                 continue
             try:
-                tool = compile_operation(document, path, method, item, operation)
-            except Unsupported as exc:
-                skipped[f"{method.upper()} {path}"] = str(exc)
+                tool = compile_operation(document, path, method_lc, item, operation)
+            except (Unsupported, ValueError, KeyError, TypeError, SchemaError) as exc:
+                skipped[op_key] = str(exc)
                 continue
             if tool.name in tools:
-                raise ValueError(f"Duplicate tool name: {tool.name}")
+                fallback = re.sub(r"[^a-zA-Z0-9]+", "_", f"{tool.method}{tool.path}").strip("_").lower()
+                candidate = fallback if fallback and fallback not in tools else tool.name
+                suffix = 2
+                while candidate in tools:
+                    base = fallback or tool.name
+                    candidate = f"{base}_{suffix}"
+                    suffix += 1
+                tool = replace(tool, name=candidate)
             tools[tool.name] = tool
     return Compilation(tuple(tools.values()), skipped)
