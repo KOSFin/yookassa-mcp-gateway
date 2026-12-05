@@ -691,19 +691,24 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
                 redirect = await http.get(gw_url + "/ui")
                 assert redirect.status_code == 307
                 assert redirect.headers["location"] == "/"
-                assert "color-scheme" in ui_resp.text
-                assert "Инструменты (MCP + API)" in ui_resp.text
+                # Modular v2 web cabinet: index.html + /assets/styles.css + /assets/app.js
+                assert "/assets/styles.css" in ui_resp.text
+                assert "/assets/app.js" in ui_resp.text
+                assert "Инструменты" in ui_resp.text
                 assert "Репетиция (Dry-Run)" in ui_resp.text
-                assert "wiz-agent" in ui_resp.text
-                assert "Вебхуки ЮKassa" in ui_resp.text
+                assert "Вебхуки" in ui_resp.text
                 assert "packs-grid" in ui_resp.text
-                assert "btn-set-reset-all" in ui_resp.text
-                assert "btn-add-overlay" in ui_resp.text
-                assert "btn-save-custom-role" in ui_resp.text
-                assert 'id="set-account-select"' in ui_resp.text
-                assert "settings-dialog" in ui_resp.text
-                assert "login-submit-btn" in ui_resp.text
-                assert "btn-adm-create-account" in ui_resp.text
+                assert 'data-action="confirm-reset"' in ui_resp.text
+                assert 'id="overlay-form"' in ui_resp.text
+                assert 'id="create-role-form"' in ui_resp.text
+                assert 'id="sidebar-account-select"' in ui_resp.text
+                assert 'id="settings-drawer"' in ui_resp.text
+                assert 'id="account-login-form"' in ui_resp.text
+                assert 'id="create-agent-form"' in ui_resp.text
+                assert "не является официальным сервисом" in ui_resp.text
+                app_js = (await http.get(gw_url + "/assets/app.js")).raise_for_status().text
+                assert "/webhooks/simulate" in app_js
+                assert "/api/demo/run" in app_js
 
                 # Playground /api/search, /api/execute, /api/actions
                 s_resp = (

@@ -184,3 +184,66 @@ def test_yookassa_webhooks_trigger_actions_hitl_and_dry_run(tmp_path):
                     assert any(r["id"] == rule1["id"] for r in rules)
 
     asyncio.run(check())
+
+
+def test_webhook_simulator_forces_dry_run_and_requires_admin(tmp_path):
+    """POST /webhooks/simulate never mutates, never bypasses the CIDR gate, and needs admin access."""
+
+    async def check():
+        demo = create_demo_api()
+        async with serve(demo) as api_url:
+            cfg = GatewayConfig(
+                openapi_source=api_url + "/openapi.json",
+                rest_base_url=api_url,
+                poll_interval_secs=0,
+                custom_actions_dir=str(tmp_path / "actions"),
+                demo_mode=True,
+                admin_api_key="adm-sim-key",
+                webhook_allowed_cidrs="yookassa",
+                require_approval=True,
+                approval_amount_threshold=10000,
+            )
+            async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http:
+                admin = {"X-Admin-Key": "adm-sim-key"}
+                (await http.post(gw_url + "/packs/shop_starter/install", headers=admin)).raise_for_status()
+                for event, action in (
+                    ("payment.waiting_for_capture", "capture_if_pending"),
+                    ("custom.refund_requested", "refund_with_receipt_reason"),
+                ):
+                    (await http.post(
+                        gw_url + "/webhooks/rules", headers=admin,
+                        json={"event": event, "action_name": action,
+                              "argument_mapping": {"payment_id": "object.id"}, "dry_run": False},
+                    )).raise_for_status()
+
+                capture = {"type": "notification", "event": "payment.waiting_for_capture", "object": {"id": "demo-3"}}
+                status_before = (await http.get(api_url + "/payments/demo-3")).json()["status"]
+                assert status_before != "succeeded"
+                # The real endpoint stays CIDR-gated (localhost is not a YooKassa address).
+                assert (await http.post(gw_url + "/webhooks/yookassa", json=capture, headers=admin)).status_code == 403
+                # The simulator requires admin access.
+                assert (await http.post(gw_url + "/webhooks/simulate", json=capture)).status_code == 401
+
+                sim = (await http.post(gw_url + "/webhooks/simulate", json=capture, headers=admin)).raise_for_status().json()
+                assert sim["simulated"] is True and sim["dry_run"] is True
+                assert sim["matched_rules"] == 1
+                execution = sim["executions"][0]
+                assert execution["status"] == "dry_run"
+                assert execution["dry_run"] is True and execution["simulated"] is True
+                assert execution["result"]["dry_run"] is True
+                # Live rule (dry_run=false) was forced into a rehearsal: no capture happened.
+                assert (await http.get(api_url + "/payments/demo-3")).json()["status"] == status_before
+
+                refund = {"type": "notification", "event": "custom.refund_requested", "object": {"id": "demo-2"}}
+                sim2 = (await http.post(gw_url + "/webhooks/simulate", json=refund, headers=admin)).raise_for_status().json()
+                assert sim2["executions"][0]["status"] == "dry_run"
+                # No HITL approval is queued by a simulation.
+                assert (await http.get(gw_url + "/approvals", headers=admin)).json()["pending_count"] == 0
+
+                assert (await http.post(
+                    gw_url + "/webhooks/simulate", json={"event": "x"}, headers=admin,
+                )).status_code == 422
+                log = (await http.get(gw_url + "/webhooks/log", headers=admin)).json()["deliveries"]
+                assert len(log) == 2 and all(item["simulated"] and item["dry_run"] for item in log)
+
+    asyncio.run(check())

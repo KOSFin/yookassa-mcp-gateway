@@ -85,6 +85,10 @@ def test_demo_uses_default_account_or_bearer_binding(tmp_path):
                 assert dashboard["metrics"]["events"][-1]["account_id"] == account
             assert (await http.post(endpoint, json=body, headers=bearer | {"X-Account-Id": "other"})).status_code == 403
             assert (await http.post(endpoint, json=body, headers={"Authorization": "Bearer invalid"})).status_code == 401
+            # ADMIN_API_KEY sent as Bearer is accepted as admin, not parsed as an agent token.
+            admin_bearer = {"Authorization": "Bearer test-admin", "X-Account-Id": "jury"}
+            admin_run = await http.post(endpoint, json=body, headers=admin_bearer)
+            assert admin_run.status_code == 200 and admin_run.json()["ok"]
 
     asyncio.run(check())
 

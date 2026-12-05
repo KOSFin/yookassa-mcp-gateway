@@ -779,7 +779,8 @@ def create_gateway(
             return JSONResponse({"error": str(exc), "available_scenarios": list(SCENARIOS)}, status_code=400)
 
         authorization = request.headers.get("authorization", "").strip()
-        if cfg.demo_mode and authorization.lower().startswith("bearer "):
+        admin_bearer = bool(cfg.admin_api_key) and verify_admin_request(request, cfg.admin_api_key)
+        if cfg.demo_mode and authorization.lower().startswith("bearer ") and not admin_bearer:
             try:
                 agent = agents.resolve_headers(dict(request.headers))
             except ValueError as exc:
@@ -1297,6 +1298,25 @@ def create_gateway(
             return denied
         return JSONResponse({"deliveries": webhooks.list_deliveries()})
 
+    @mcp.custom_route("/webhooks/simulate", methods=["POST"])
+    async def simulate_webhook(request: Request) -> JSONResponse:
+        """Admin-only webhook simulator: matching rules always run with dry_run=true.
+
+        It never performs mutations, so it does not need the YooKassa CIDR/secret check
+        and cannot be used to bypass it for live execution.
+        """
+        if (denied := _require_admin(request)) is not None:
+            return denied
+        try:
+            payload = await request.json()
+        except ValueError:
+            return JSONResponse({"error": "Expected JSON payload"}, status_code=400)
+        try:
+            report = await webhooks.process_webhook(payload, run_execute_fn=_run_execute, force_dry_run=True)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        return JSONResponse({**report, "simulated": True, "dry_run": True})
+
     @mcp.custom_route("/webhooks/yookassa", methods=["POST"])
     async def receive_yookassa_webhook(request: Request) -> JSONResponse:
         ok, reason = verify_webhook_request(
@@ -1445,6 +1465,7 @@ def create_gateway(
             openapi_error=bool(manager_status["last_error"]),
             upstream_configured=bool(cfg.upstream_mcp_url),
             upstream_unavailable=bool(manager_status["upstream_error"]),
+            rest_base_v3=cfg.rest_base_url.rstrip("/").endswith("/v3"),
         )
         return JSONResponse({
             "status": health_data["status"],
@@ -1479,7 +1500,7 @@ def create_gateway(
                 for item in webhooks.list_rules()
             ] if admin and account_id == DEFAULT_ACCOUNT_ID else [],
             "webhooks_events": [
-                project(item, ("id", "timestamp", "event", "rule_id", "action_name", "status", "dry_run"))
+                project(item, ("id", "timestamp", "event", "rule_id", "action_name", "status", "dry_run", "simulated"))
                 for item in webhooks.list_deliveries()
             ] if admin and account_id == DEFAULT_ACCOUNT_ID else [],
             "accounts": [item for item in accounts_reg.list_accounts() if item["id"] == account_id],

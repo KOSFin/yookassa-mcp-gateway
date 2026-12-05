@@ -146,7 +146,9 @@ class WebhookEngine:
         payload: dict[str, Any],
         *,
         run_execute_fn: Callable[..., Awaitable[dict[str, JsonValue]]],
+        force_dry_run: bool = False,
     ) -> dict[str, Any]:
+        """Run matching rules. ``force_dry_run`` (simulator) overrides every rule to dry_run=True."""
         if not isinstance(payload, dict) or payload.get("type") != "notification":
             raise ValueError('Ожидается уведомление ЮKassa формата {"type": "notification", "event": "...", "object": {...}}')
         event = payload.get("event")
@@ -159,6 +161,7 @@ class WebhookEngine:
 
         for rule in matched:
             delivery_id = f"whd_{uuid4().hex[:10]}"
+            dry_run = rule.dry_run or force_dry_run
             try:
                 args = {arg_key: _extract_dotted(payload, src_path) for arg_key, src_path in rule.argument_mapping.items()}
                 plan_obj = Plan.model_validate(
@@ -169,13 +172,13 @@ class WebhookEngine:
                 )
                 result = await run_execute_fn(
                     plan_obj,
-                    dry_run=rule.dry_run,
+                    dry_run=dry_run,
                     agent_override=AgentContext(name=f"webhook:{event}", role="admin"),
                 )
                 status = (
                     "approval_required"
                     if result.get("status") == "approval_required"
-                    else ("dry_run" if rule.dry_run else "ok")
+                    else ("dry_run" if dry_run else "ok")
                 )
                 entry = {
                     "id": delivery_id,
@@ -183,7 +186,8 @@ class WebhookEngine:
                     "event": event,
                     "rule_id": rule.id,
                     "action_name": rule.action_name,
-                    "dry_run": rule.dry_run,
+                    "dry_run": dry_run,
+                    "simulated": force_dry_run,
                     "status": status,
                     "result": result,
                     "error": None,
@@ -195,7 +199,8 @@ class WebhookEngine:
                     "event": event,
                     "rule_id": rule.id,
                     "action_name": rule.action_name,
-                    "dry_run": rule.dry_run,
+                    "dry_run": dry_run,
+                    "simulated": force_dry_run,
                     "status": "error",
                     "result": None,
                     "error": str(exc),

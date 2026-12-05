@@ -162,7 +162,7 @@ class ApprovalPolicy:
                 if amount_minor is not None and amount_minor >= self.amount_threshold:
                     findings.append(RiskFinding(
                         step_label, step.tool,
-                        f"Крупная сумма операции ({amount_minor} коп. >= порога {self.amount_threshold} коп.)",
+                        f"Крупная сумма операции ({amount_minor} коп. ≥ порога {self.amount_threshold} коп.)",
                     ))
                 elif _amount_is_dynamic(step.arguments):
                     findings.append(RiskFinding(

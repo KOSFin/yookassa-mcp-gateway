@@ -664,7 +664,7 @@ async def _dry_run_inner(
             counters["total_amount_minor"] += amount_minor
             if amount_minor >= amount_threshold:
                 risk_reasons.append(
-                    f"Крупная сумма операции ({amount_minor} коп. >= порога {amount_threshold} коп.)"
+                    f"Крупная сумма операции ({amount_minor} коп. ≥ порога {amount_threshold} коп.)"
                 )
 
         mutation = {

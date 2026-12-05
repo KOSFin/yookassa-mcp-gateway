@@ -310,7 +310,7 @@ class GatewayMetrics:
 
         ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
         tools_seq = [s.get("tool", "?") for s in plan_dict.get("steps", []) if isinstance(s, dict)]
-        summary = " -> ".join(tools_seq)
+        summary = " → ".join(tools_seq)
 
         self._persist(
             clean,
