@@ -62,6 +62,7 @@ class GatewayConfig:
     def from_env(cls) -> "GatewayConfig":
         poll_raw = os.environ.get("OPENAPI_POLL_INTERVAL", "5.0")
         timeout_raw = os.environ.get("HTTP_TIMEOUT_SECS", "10.0")
+        approval_enabled = os.environ.get("APPROVAL_ENABLED", os.environ.get("REQUIRE_APPROVAL", ""))
         threshold_raw = os.environ.get("APPROVAL_AMOUNT_THRESHOLD", "10000")
         data_dir = os.environ.get("DATA_DIR", "").strip()
         default_actions = str(Path(data_dir) / "custom_actions") if data_dir else "custom_actions"
@@ -77,7 +78,7 @@ class GatewayConfig:
             upstream_mcp_url=os.environ.get("UPSTREAM_MCP_URL", ""),
             upstream_mcp_token=os.environ.get("UPSTREAM_MCP_TOKEN", ""),
             upstream_mcp_prefix=os.environ.get("UPSTREAM_MCP_PREFIX", ""),
-            require_approval=_parse_bool(os.environ.get("REQUIRE_APPROVAL", ""), default=False),
+            require_approval=_parse_bool(approval_enabled, default=False),
             approval_amount_threshold=int(threshold_raw),
             agent_tokens=os.environ.get("AGENT_TOKENS", ""),
             demo_mode=_parse_bool(os.environ.get("DEMO_MODE", "")),

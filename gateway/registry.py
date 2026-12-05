@@ -30,14 +30,21 @@ if TYPE_CHECKING:
 
 OFFICIAL_MCP_OPERATIONS = {
     ("POST", "/payments"): "create_payment",
-    ("GET", "/payments"): "get_payments_list",
+    ("GET", "/payments"): "get_payments",
     ("GET", "/payments/{payment_id}"): "get_payment",
     ("POST", "/refunds"): "create_refund",
-    ("GET", "/refunds"): "get_refunds_list",
+    ("GET", "/refunds"): "get_refunds",
     ("GET", "/refunds/{refund_id}"): "get_refund",
     ("GET", "/receipts"): "get_receipts",
     ("POST", "/invoices"): "create_invoice",
     ("GET", "/invoices/{invoice_id}"): "get_invoice",
+}
+
+_MCP_LIST_ALIASES = {
+    "get_payments": "get_payments_list",
+    "get_payments_list": "get_payments",
+    "get_refunds": "get_refunds_list",
+    "get_refunds_list": "get_refunds",
 }
 
 LOCAL_SCHEMAS = Registry()
@@ -438,7 +445,14 @@ class ToolRegistry:
         return count
 
     def upstream_tool_name(self, remote_name: str) -> str | None:
-        return next((name for name, remote in self._upstream_remote_names.items() if remote == remote_name), None)
+        requested = remote_name.removeprefix("yk_")
+        for candidate in (requested, _MCP_LIST_ALIASES.get(requested)):
+            if candidate is None:
+                continue
+            for name, remote in self._upstream_remote_names.items():
+                if remote.removeprefix("yk_") == candidate:
+                    return name
+        return None
 
     def official_mcp_coverage(self, tool: Tool) -> dict[str, JsonValue]:
         if tool.source != "openapi":
