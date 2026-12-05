@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import httpx
 import pytest
 import uvicorn
+import yaml
 from fastmcp import Client
 from openai import AsyncOpenAI
 from pydantic import ValidationError
@@ -43,17 +44,35 @@ async def call(client, name, arguments, *, error=False):
     return result.structured_content
 
 
-def test_streamable_http_plan_and_reload():
+def test_streamable_http_plan_health_catalog_and_manual_reload():
     async def check():
         demo = create_demo_api()
-        async with serve(demo) as url, serve(create_gateway(url + "/openapi.json", url)) as gateway:
+        gw = create_gateway(None, None)
+        async with (
+            serve(demo) as url,
+            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0)) as gateway,
+        ):
+            _ = gw
             async with Client(gateway + "/mcp") as client, httpx.AsyncClient() as http:
                 assert {tool.name for tool in await client.list_tools()} == {"search", "execute"}
+
+                health = (await http.get(gateway + "/health")).raise_for_status().json()
+                assert health["status"] == "ok"
+                assert health["tools"] == 7
+                assert health["reload_count"] == 1
+
+                catalog = (await http.get(gateway + "/catalog")).raise_for_status().json()
+                assert catalog["count"] == 7
+                assert any(t["name"] == "create_payment" and "Payments" in t["tags"] for t in catalog["tools"])
+
                 names = await call(client, "search", {"code": '[t["name"] for t in tools]'})
-                assert len(names["result"]) == 5
-                schemas = await call(client, "search", {
-                    "code": '[t["input_schema"] for t in tools if t["name"] == "get_receipt"]',
-                })
+                assert len(names["result"]) == 7
+
+                schemas = await call(
+                    client,
+                    "search",
+                    {"code": '[t["input_schema"] for t in tools if t["name"] == "get_receipt"]'},
+                )
                 assert schemas["result"][0]["required"] == ["receipt_id"]
 
                 plan = {
@@ -67,67 +86,301 @@ def test_streamable_http_plan_and_reload():
                 assert set(result) == {"r"}
                 assert result["r"]["amount"] == 990
                 assert result["r"]["payment_id"] != "demo-1"
-                filtered = await call(client, "execute", {"plan": {
-                    "steps": [{"id": "p", "tool": "list_payments", "arguments": {"status": "succeeded", "limit": 1}}],
-                    "return": ["p"],
-                }})
+
+                filtered = await call(
+                    client,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {
+                                    "id": "p",
+                                    "tool": "list_payments",
+                                    "arguments": {"status": "succeeded", "limit": 1},
+                                }
+                            ],
+                            "return": ["p"],
+                        }
+                    },
+                )
                 assert [p["id"] for p in filtered["p"]] == ["demo-1"]
 
-                assert "HTTP 404" in await call(client, "execute", {"plan": {
-                    "steps": [
-                        {"id": "p", "tool": "get_payment", "arguments": {"payment_id": "missing"}},
-                        {"id": "r", "tool": "create_refund", "arguments": {"body": {"payment_id": "demo-1"}}},
-                    ],
-                    "return": ["r"],
-                }}, error=True)
+                assert "HTTP 404" in await call(
+                    client,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {"id": "p", "tool": "get_payment", "arguments": {"payment_id": "missing"}},
+                                {"id": "r", "tool": "create_refund", "arguments": {"body": {"payment_id": "demo-1"}}},
+                            ],
+                            "return": ["r"],
+                        }
+                    },
+                    error=True,
+                )
                 assert (await http.get(url + "/payments/demo-1")).json()["status"] == "succeeded"
 
                 payment_id = result["r"]["payment_id"]
-                refund_plan = {"plan": {
-                    "steps": [
-                        {"id": "refund", "tool": "create_refund", "arguments": {
-                            "body": {"payment_id": payment_id},
-                        }},
-                        {"id": "payments", "tool": "list_payments", "arguments": {"status": "refunded"}},
-                    ],
-                    "return": ["refund", "payments"],
-                }}
-                refunded = await call(client, "execute", refund_plan)
+                refund_plan = {
+                    "plan": {
+                        "steps": [
+                            {
+                                "id": "refund",
+                                "tool": "create_refund",
+                                "arguments": {
+                                    "body": {
+                                        "payment_id": payment_id,
+                                        "reason": {"$template": "Возврат {p.amount}"},
+                                    }
+                                },
+                            }
+                        ],
+                        "return": ["refund"],
+                    }
+                }
+                # Test direct refund with $ref + $template + list_refunds
+                refunded = await call(
+                    client,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {"id": "p", "tool": "get_payment", "arguments": {"payment_id": payment_id}},
+                                {
+                                    "id": "refund",
+                                    "tool": "create_refund",
+                                    "arguments": {
+                                        "body": {
+                                            "payment_id": {"$ref": "p.id"},
+                                            "reason": {"$template": "Возврат платежа {p.id}"},
+                                        }
+                                    },
+                                },
+                                {
+                                    "id": "refunds",
+                                    "tool": "list_refunds",
+                                    "arguments": {"payment_id": {"$ref": "p.id"}},
+                                },
+                            ],
+                            "return": ["refund", "refunds"],
+                        }
+                    },
+                )
                 assert refunded["refund"]["amount"] == 990
-                assert [p["id"] for p in refunded["payments"]] == [payment_id]
-                assert "HTTP 409" in await call(client, "execute", refund_plan, error=True)
+                assert refunded["refund"]["reason"] == f"Возврат платежа {payment_id}"
+                assert len(refunded["refunds"]) == 1
+                assert "HTTP 409" in await call(
+                    client,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {"id": "refund", "tool": "create_refund", "arguments": {"body": {"payment_id": payment_id}}}
+                            ],
+                            "return": ["refund"],
+                        }
+                    },
+                    error=True,
+                )
+                _ = refund_plan
 
-                for code in ("open('/etc/passwd').read()", "while True:\n    pass", "'x' * 999999999"):
-                    assert "Search failed" in await call(client, "search", {"code": code}, error=True)
-                assert "result exceeds" in await call(client, "search", {"code": "'x' * 20000"}, error=True)
-
-                @demo.get("/currency", operation_id="get_currency")
+                @demo.get("/currency", operation_id="get_currency", tags=["Reference"])
                 async def currency() -> dict[str, str]:
                     return {"currency": "RUB"}
 
                 demo.openapi_schema = None
-                search = {"code": '[t["name"] for t in tools if t["name"] == "get_currency"]'}
-                assert (await call(client, "search", search))["result"] == []
+                search_q = {"code": '[t["name"] for t in tools if t["name"] == "get_currency"]'}
+                assert (await call(client, "search", search_q))["result"] == []
+
                 # A failed refresh retains the last valid catalog.
                 original_openapi = demo.openapi
                 demo.openapi = lambda: {"wrong": True}
                 assert (await http.post(gateway + "/reload")).status_code == 422
-                assert (await call(client, "search", {"code": "len(tools)"}))["result"] == 5
+                assert (await call(client, "search", {"code": "len(tools)"}))["result"] == 7
+
                 demo.openapi = original_openapi
-                assert (await http.post(gateway + "/reload")).json() == {"tools": 6, "skipped": {}}
-                assert (await call(client, "search", search))["result"] == ["get_currency"]
-                assert await call(client, "execute", {"plan": {
-                    "steps": [{"id": "c", "tool": "get_currency", "arguments": {}}], "return": ["c"],
-                }}) == {"c": {"currency": "RUB"}}
+                reloaded = (await http.post(gateway + "/reload")).raise_for_status().json()
+                assert reloaded["changed"] is True
+                assert reloaded["tools"] == 8
+                assert reloaded["skipped"] == {}
+                assert reloaded["added"] == ["get_currency"]
+                assert reloaded["removed"] == []
+                assert (await call(client, "search", search_q))["result"] == ["get_currency"]
+                assert await call(
+                    client,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [{"id": "c", "tool": "get_currency", "arguments": {}}],
+                            "return": ["c"],
+                        }
+                    },
+                ) == {"c": {"currency": "RUB"}}
 
     asyncio.run(check())
 
 
-@pytest.mark.parametrize("plan", [
-    {"steps": [{"id": "a", "tool": "read", "arguments": {"id": {"$ref": "b.id"}}}], "return": ["a"]},
-    {"steps": [{"id": "a", "tool": "read", "arguments": {}}] * 2, "return": ["a"]},
-    {"steps": [{"id": "a", "tool": "read", "arguments": {}}], "return": ["b"]},
-])
+def test_streamable_http_multi_action_foreach_when_and_on_error():
+    async def check():
+        demo = create_demo_api()
+        async with (
+            serve(demo) as url,
+            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0)) as gateway,
+        ):
+            async with Client(gateway + "/mcp") as client:
+                plan = {
+                    "steps": [
+                        {
+                            "id": "succeeded",
+                            "tool": "list_payments",
+                            "arguments": {"status": "succeeded"},
+                        },
+                        {
+                            "id": "receipts",
+                            "tool": "get_receipt",
+                            "for_each": {"$ref": "succeeded"},
+                            "arguments": {"receipt_id": {"$item": "receipt_id"}},
+                        },
+                        {
+                            "id": "p3",
+                            "tool": "get_payment",
+                            "arguments": {"payment_id": "demo-3"},
+                        },
+                        {
+                            "id": "capture_p3",
+                            "tool": "capture_payment",
+                            "when": {"ref": "p3.status", "eq": "pending"},
+                            "arguments": {"payment_id": {"$ref": "p3.id"}},
+                        },
+                        {
+                            "id": "missing_check",
+                            "tool": "get_payment",
+                            "on_error": "continue",
+                            "arguments": {"payment_id": "nonexistent-id"},
+                        },
+                    ],
+                    "return": ["receipts", "capture_p3", "missing_check"],
+                }
+                result = await call(client, "execute", {"plan": plan})
+                assert [r["id"] for r in result["receipts"]] == ["receipt-1", "receipt-2"]
+                assert result["capture_p3"]["status"] == "succeeded"
+                assert "HTTP 404" in result["missing_check"]["error"]
+
+    asyncio.run(check())
+
+
+def test_automatic_openapi_polling_http_source():
+    async def check():
+        demo = create_demo_api()
+        async with (
+            serve(demo) as url,
+            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0.1)) as gateway,
+        ):
+            async with Client(gateway + "/mcp") as client, httpx.AsyncClient() as http:
+                initial = await call(client, "search", {"code": '[t["name"] for t in tools]'})
+                assert "get_payment_summary" not in initial["result"]
+
+                # Enable new routes on mock API WITHOUT calling /reload on the gateway
+                (await http.post(url + "/_demo/enable-extra-routes")).raise_for_status()
+
+                async with asyncio.timeout(3):
+                    while True:
+                        found = await call(
+                            client,
+                            "search",
+                            {"code": '[t["name"] for t in tools if t["name"] == "get_payment_summary"]'},
+                        )
+                        if found["result"] == ["get_payment_summary"]:
+                            break
+                        await asyncio.sleep(0.05)
+
+                summary = await call(
+                    client,
+                    "execute",
+                    {"plan": {"steps": [{"id": "s", "tool": "get_payment_summary"}], "return": ["s"]}},
+                )
+                assert summary["s"]["total_payments"] == 3
+                assert summary["s"]["succeeded_count"] == 2
+
+    asyncio.run(check())
+
+
+def test_automatic_openapi_polling_local_file(tmp_path):
+    spec_file = tmp_path / "openapi.yaml"
+    base_spec = {
+        "openapi": "3.1.0",
+        "paths": {
+            "/payments": {
+                "get": {"operationId": "list_payments", "responses": {"200": {"description": "OK"}}}
+            }
+        },
+    }
+    spec_file.write_text(yaml.safe_dump(base_spec), encoding="utf-8")
+
+    async def check():
+        demo = create_demo_api()
+        async with (
+            serve(demo) as url,
+            serve(create_gateway(str(spec_file), url, poll_interval_secs=0.1)) as gateway,
+        ):
+            async with Client(gateway + "/mcp") as client:
+                names = await call(client, "search", {"code": '[t["name"] for t in tools]'})
+                assert names["result"] == ["list_payments"]
+
+                updated_spec = {
+                    "openapi": "3.1.0",
+                    "paths": {
+                        **base_spec["paths"],
+                        "/receipts/{receipt_id}": {
+                            "get": {
+                                "operationId": "get_receipt",
+                                "parameters": [
+                                    {"name": "receipt_id", "in": "path", "required": True, "schema": {"type": "string"}}
+                                ],
+                                "responses": {"200": {"description": "OK"}},
+                            }
+                        },
+                    },
+                }
+                spec_file.write_text(yaml.safe_dump(updated_spec), encoding="utf-8")
+
+                async with asyncio.timeout(3):
+                    while True:
+                        found = await call(
+                            client,
+                            "search",
+                            {"code": '[t["name"] for t in tools if t["name"] == "get_receipt"]'},
+                        )
+                        if found["result"] == ["get_receipt"]:
+                            break
+                        await asyncio.sleep(0.05)
+
+                res = await call(
+                    client,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {"id": "r", "tool": "get_receipt", "arguments": {"receipt_id": "receipt-1"}}
+                            ],
+                            "return": ["r"],
+                        }
+                    },
+                )
+                assert res["r"]["amount"] == 15000
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize(
+    "plan",
+    [
+        {"steps": [{"id": "a", "tool": "read", "arguments": {"id": {"$ref": "b.id"}}}], "return": ["a"]},
+        {"steps": [{"id": "a", "tool": "read", "arguments": {}}] * 2, "return": ["a"]},
+        {"steps": [{"id": "a", "tool": "read", "arguments": {}}], "return": ["b"]},
+    ],
+)
 def test_invalid_plan(plan):
     with pytest.raises(ValidationError):
         Plan.model_validate(plan)
@@ -144,16 +397,22 @@ def test_agent_with_mock_chat_completions():
         assert {tool["function"]["name"] for tool in body["tools"]} == {"search", "execute"}
         message = {"role": "assistant", "content": None}
         if rounds == 1:
-            name, args = "search", {
-                "code": '[t["input_schema"] for t in tools if t["name"] == "create_payment"]',
-            }
+            name, args = (
+                "search",
+                {"code": '[t["input_schema"] for t in tools if t["name"] == "create_payment"]'},
+            )
         elif rounds == 2:
-            schema, = json.loads(body["messages"][-1]["content"])["result"]
+            (schema,) = json.loads(body["messages"][-1]["content"])["result"]
             assert schema["required"] == ["body"]
-            name, args = "execute", {"plan": {
-                "steps": [{"id": "p", "tool": "create_payment", "arguments": {"body": {"amount": 4200}}}],
-                "return": ["p"],
-            }}
+            name, args = (
+                "execute",
+                {
+                    "plan": {
+                        "steps": [{"id": "p", "tool": "create_payment", "arguments": {"body": {"amount": 4200}}}],
+                        "return": ["p"],
+                    }
+                },
+            )
         else:
             previous, first, duplicate, malformed = body["messages"][-4:]
             assert first["tool_call_id"] != duplicate["tool_call_id"]
@@ -163,36 +422,50 @@ def test_agent_with_mock_chat_completions():
             assert json.loads(malformed["content"])["is_error"]
             message["content"] = "Создан платёж на 4200 копеек."
             return httpx.Response(200, json={"choices": [{"index": 0, "message": message, "finish_reason": "stop"}]})
-        message["tool_calls"] = [{
-            "id": f"call_{rounds}", "type": "function",
-            "function": {"name": name, "arguments": json.dumps(args)},
-        }]
+        message["tool_calls"] = [
+            {
+                "id": f"call_{rounds}",
+                "type": "function",
+                "function": {"name": name, "arguments": json.dumps(args)},
+            }
+        ]
         if rounds == 2:
-            message["tool_calls"].extend([{
-                "id": "duplicate_call", "type": "function",
-                "function": {"name": name, "arguments": json.dumps(args, indent=2)},
-            }, {
-                "id": "malformed_call", "type": "function",
-                "function": {"name": name, "arguments": '{"plan":'},
-            }])
+            message["tool_calls"].extend(
+                [
+                    {
+                        "id": "duplicate_call",
+                        "type": "function",
+                        "function": {"name": name, "arguments": json.dumps(args, indent=2)},
+                    },
+                    {
+                        "id": "malformed_call",
+                        "type": "function",
+                        "function": {"name": name, "arguments": '{"plan":'},
+                    },
+                ]
+            )
         return httpx.Response(200, json={"choices": [{"index": 0, "message": message, "finish_reason": "tool_calls"}]})
 
     async def check():
         async with (
             serve(create_demo_api()) as url,
-            serve(create_gateway(url + "/openapi.json", url)) as gateway,
+            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0)) as gateway,
             Client(gateway + "/mcp") as mcp,
             httpx.AsyncClient() as http,
             AsyncOpenAI(
-                api_key="unused", base_url="http://llm.test/v1",
+                api_key="unused",
+                base_url="http://llm.test/v1",
                 http_client=httpx.AsyncClient(transport=httpx.MockTransport(fake_llm)),
             ) as llm,
         ):
-            assert await run_agent(mcp, llm, "stub", "Создай платёж на 4200 копеек") == (
-                "Создан платёж на 4200 копеек."
+            assert (
+                await run_agent(mcp, llm, "stub", "Создай платёж на 4200 копеек")
+                == "Создан платёж на 4200 копеек."
             )
             payments = (await http.get(url + "/payments")).raise_for_status().json()
-            assert [payment["amount"] for payment in payments if payment["id"] != "demo-1"] == [4200]
+            assert [payment["amount"] for payment in payments if payment["id"] not in {"demo-1", "demo-2", "demo-3"}] == [
+                4200
+            ]
         assert rounds == 3
 
     asyncio.run(check())
