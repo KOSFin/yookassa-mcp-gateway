@@ -230,8 +230,9 @@ PACKS: tuple[ActionPack, ...] = (
                 plan={
                     "steps": [
                         {"id": "payments", "tool": "yk_get_payments", "arguments": {}},
-                        {"id": "refunds", "tool": "yk_get_refunds", "arguments": {}},
+                        {"id": "refunds", "tool": "yk_get_refunds", "on_error": "continue", "arguments": {}},
                     ],
+                    "on_error": "continue",
                     "return": ["payments", "refunds"],
                 },
             ),
