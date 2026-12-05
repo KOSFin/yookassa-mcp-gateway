@@ -123,7 +123,7 @@
     }
 
     .container {
-      max-inline-size: 1320px;
+      max-inline-size: 1360px;
       margin-inline: auto;
       padding: 1.25rem;
     }
@@ -141,12 +141,7 @@
       margin-block-end: 1rem;
     }
 
-    .brand {
-      display: flex;
-      flex-direction: column;
-      gap: 0.25rem;
-    }
-
+    .brand { display: flex; flex-direction: column; gap: 0.25rem; }
     .brand h1 {
       margin: 0;
       font-size: 1.2rem;
@@ -155,18 +150,8 @@
       gap: 0.6rem;
       flex-wrap: wrap;
     }
-
-    .brand .subtitle {
-      font-size: 0.85rem;
-      color: var(--muted);
-    }
-
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.6rem;
-    }
+    .brand .subtitle { font-size: 0.85rem; color: var(--muted); }
+    .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
 
     button, .btn-link {
       font: inherit;
@@ -183,27 +168,11 @@
       align-items: center;
       gap: 0.4rem;
     }
-
-    button:hover, .btn-link:hover {
-      border-color: var(--accent);
-    }
-
-    button.primary {
-      background: var(--accent);
-      color: var(--accent-text);
-      border-color: var(--accent);
-    }
-
-    button.danger {
-      background: var(--err-bg);
-      color: var(--err);
-      border-color: var(--err);
-    }
-
-    button.small {
-      padding: 0.28rem 0.58rem;
-      font-size: 0.8rem;
-    }
+    button:hover, .btn-link:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+    button.warn-btn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn); }
+    button.danger { background: var(--err-bg); color: var(--err); border-color: var(--err); }
+    button.small { padding: 0.28rem 0.58rem; font-size: 0.8rem; }
 
     .switch-label {
       display: inline-flex;
@@ -227,7 +196,6 @@
       border: 1px solid transparent;
       white-space: nowrap;
     }
-
     .badge.ok { background: var(--ok-bg); color: var(--ok); }
     .badge.warn { background: var(--warn-bg); color: var(--warn); }
     .badge.err { background: var(--err-bg); color: var(--err); }
@@ -237,7 +205,7 @@
 
     .kpi-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
       gap: 0.9rem;
       margin-block-end: 1rem;
     }
@@ -248,6 +216,12 @@
       border-radius: 12px;
       padding: 1rem 1.1rem;
     }
+    .subcard {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 0.9rem 1rem;
+    }
 
     .kpi-title {
       font-size: 0.8rem;
@@ -256,22 +230,8 @@
       letter-spacing: 0.03em;
       margin-block-end: 0.35rem;
     }
-
-    .kpi-value {
-      font-size: 1.65rem;
-      font-weight: 700;
-      line-height: 1.15;
-      margin-block-end: 0.4rem;
-    }
-
-    .kpi-sub {
-      font-size: 0.82rem;
-      color: var(--muted);
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.4rem;
-      align-items: center;
-    }
+    .kpi-value { font-size: 1.55rem; font-weight: 700; line-height: 1.15; margin-block-end: 0.4rem; }
+    .kpi-sub { font-size: 0.82rem; color: var(--muted); display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
 
     .meter-track {
       block-size: 8px;
@@ -281,23 +241,16 @@
       border: 1px solid var(--border);
       margin-block: 0.45rem;
     }
-
-    .meter-fill {
-      block-size: 100%;
-      background: var(--ok);
-      inline-size: 0%;
-      transition: inline-size 0.25s ease;
-    }
+    .meter-fill { block-size: 100%; background: var(--ok); inline-size: 0%; transition: inline-size 0.25s ease; }
 
     .tablist {
       display: flex;
       overflow-x: auto;
-      border-block-end: 1px solid var(--border);
-      gap: 0.25rem;
+      gap: 0.2rem;
       margin-block-end: 1rem;
       background: var(--surface);
-      padding-inline: 0.75rem;
-      border-radius: 12px 12px 0 0;
+      padding-inline: 0.65rem;
+      border-radius: 12px;
       border: 1px solid var(--border);
     }
 
@@ -307,15 +260,11 @@
       border: none;
       background: transparent;
       border-radius: 0;
-      padding: 0.85rem 1rem;
+      padding: 0.8rem 0.9rem;
       font-weight: 600;
       color: var(--muted);
     }
-
-    [role="tab"][aria-selected="true"] {
-      color: var(--accent);
-    }
-
+    [role="tab"][aria-selected="true"] { color: var(--accent); }
     [role="tab"][aria-selected="true"]::after {
       content: "";
       position: absolute;
@@ -347,7 +296,6 @@
       background: var(--bg);
       color: var(--text);
     }
-
     textarea.code {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       font-size: 0.82rem;
@@ -355,12 +303,7 @@
       resize: vertical;
     }
 
-    .mapping-list {
-      display: flex;
-      flex-direction: column;
-      gap: 0.6rem;
-    }
-
+    .mapping-list { display: flex; flex-direction: column; gap: 0.6rem; }
     .mapping-row {
       display: grid;
       grid-template-columns: 1fr auto 1fr;
@@ -372,36 +315,23 @@
       border-radius: 10px;
       cursor: pointer;
     }
-
-    .mapping-row:hover {
-      border-color: var(--accent);
-    }
-
+    .mapping-row:hover { border-color: var(--accent); }
     @media (max-width: 820px) {
-      .mapping-row {
-        grid-template-columns: 1fr;
-      }
-      .mapping-arrow {
-        display: none;
-      }
+      .mapping-row { grid-template-columns: 1fr; }
+      .mapping-arrow { display: none; }
     }
-
-    .mapping-arrow {
-      font-weight: 700;
-      color: var(--accent);
-      font-size: 1rem;
-      padding-inline: 0.25rem;
-    }
-
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 0.83rem;
-    }
+    .mapping-arrow { font-weight: 700; color: var(--accent); font-size: 1rem; padding-inline: 0.25rem; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.83rem; }
 
     .split-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
       gap: 1rem;
+    }
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 0.85rem;
     }
 
     pre.json-view {
@@ -418,6 +348,13 @@
       word-break: break-word;
     }
 
+    .impact-box {
+      padding: 0.9rem;
+      border-radius: 10px;
+      border: 1px solid var(--warn);
+      background: var(--warn-bg);
+    }
+
     .table-wrapper {
       overflow: auto;
       max-inline-size: 100%;
@@ -426,46 +363,15 @@
       border: 1px solid var(--border);
       border-radius: 10px;
     }
-
-    table {
-      inline-size: 100%;
-      border-collapse: separate;
-      border-spacing: 0;
-      font-size: 0.85rem;
-    }
-
-    thead {
-      position: sticky;
-      inset-block-start: 0;
-      z-index: 1;
-      background: var(--surface-alt);
-    }
-
-    th, td {
-      padding: 0.6rem 0.75rem;
-      text-align: start;
-      border-block-end: 1px solid var(--border);
-      vertical-align: top;
-    }
+    table { inline-size: 100%; border-collapse: separate; border-spacing: 0; font-size: 0.85rem; }
+    thead { position: sticky; inset-block-start: 0; z-index: 1; background: var(--surface-alt); }
+    th, td { padding: 0.6rem 0.75rem; text-align: start; border-block-end: 1px solid var(--border); vertical-align: top; }
 
     @container (width < 600px) {
-      table, thead, tbody, tr, th, td {
-        display: block;
-      }
-      thead {
-        display: none;
-      }
-      tr {
-        margin-block-end: 0.85rem;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        background: var(--surface);
-      }
-      td::before {
-        content: attr(data-label) ": ";
-        font-weight: 600;
-        color: var(--muted);
-      }
+      table, thead, tbody, tr, th, td { display: block; }
+      thead { display: none; }
+      tr { margin-block-end: 0.85rem; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+      td::before { content: attr(data-label) ": "; font-weight: 600; color: var(--muted); }
     }
 
     .diff-banner {
@@ -491,40 +397,13 @@
       color: var(--text);
       padding: 1.2rem;
     }
+    dialog.compact { max-inline-size: 480px; }
+    dialog:modal { overscroll-behavior: contain; }
+    dialog::backdrop { background: rgb(0 0 0 / 0.55); overflow: hidden; overscroll-behavior: contain; }
 
-    dialog.compact {
-      max-inline-size: 460px;
-    }
-
-    dialog:modal {
-      overscroll-behavior: contain;
-    }
-
-    dialog::backdrop {
-      background: rgb(0 0 0 / 0.55);
-      overflow: hidden;
-      overscroll-behavior: contain;
-    }
-
-    .dialog-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 0.75rem;
-      margin-block-end: 0.85rem;
-    }
-
-    .dialog-header h2 {
-      margin: 0;
-      font-size: 1.08rem;
-    }
-
-    .dialog-actions {
-      display: flex;
-      justify-content: flex-end;
-      gap: 0.6rem;
-      margin-block-start: 1rem;
-    }
+    .dialog-header { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; margin-block-end: 0.85rem; }
+    .dialog-header h2 { margin: 0; font-size: 1.08rem; }
+    .dialog-actions { display: flex; justify-content: flex-end; gap: 0.6rem; margin-block-start: 1rem; }
 
     .muted { color: var(--muted); font-size: 0.83rem; }
     .row-gap { display: flex; flex-direction: column; gap: 0.65rem; }
@@ -596,6 +475,8 @@
       <button type="button" role="tab" id="tab-playground" aria-selected="false">Песочница Search &amp; Execute</button>
       <button type="button" role="tab" id="tab-actions" aria-selected="false">Кастомные действия</button>
       <button type="button" role="tab" id="tab-approvals" aria-selected="false">Подтверждения (HITL)</button>
+      <button type="button" role="tab" id="tab-connect" aria-selected="false">Подключение и роли</button>
+      <button type="button" role="tab" id="tab-webhooks" aria-selected="false">Вебхуки ЮKassa</button>
       <button type="button" role="tab" id="tab-logs" aria-selected="false">Журнал запросов</button>
     </div>
 
@@ -619,9 +500,21 @@
       </div>
     </div>
 
-    <!-- TAB 2: PLAYGROUND -->
+    <!-- TAB 2: PLAYGROUND (Search + Execute + Dry-Run + Role selector) -->
     <div role="tabpanel" id="panel-playground" aria-labelledby="tab-playground" hidden>
-      <div class="panel-box">
+      <div class="panel-box row-gap">
+        <div class="diff-banner" style="margin-block-end:0;">
+          <div class="filter-row" style="margin-block-end:0;">
+            <strong>Тестировать от имени роли:</strong>
+            <select id="pg-role-select">
+              <option value="admin">admin — Администратор (полный доступ)</option>
+              <option value="support">support — Поддержка (до 50 000 коп., без выплат/удалений)</option>
+              <option value="analyst">analyst — Аналитик (только чтение GET)</option>
+            </select>
+          </div>
+          <span class="muted">Роль влияет на видимость инструментов в search и права выполнения в execute.</span>
+        </div>
+
         <div class="split-grid">
           <section class="row-gap">
             <h2 style="margin:0; font-size:1.05rem;">1. Поиск инструментов (search)</h2>
@@ -642,36 +535,49 @@
               <input type="text" id="pg-search-tag" placeholder="tag (например: Payments)" style="flex:1;">
               <input type="text" id="pg-search-method" placeholder="method (GET/POST)" style="flex:1;">
             </div>
-            <textarea id="pg-search-code" class="code" rows="4" hidden>[{'name': t['name'], 'method': t['method'], 'required_args': t['required_args']} for t in tools]</textarea>
+            <textarea id="pg-search-code" class="code" rows="4" hidden>[{'name': t['name'], 'method': t['method'], 'required_args': t['required_args'], 'source': t['source']} for t in tools]</textarea>
             <div>
               <button type="button" class="primary" id="btn-run-search">Выполнить search</button>
               <span id="pg-search-meta" class="muted" style="margin-inline-start:0.6rem;"></span>
             </div>
-            <pre id="pg-search-out" class="json-view">Нажмите «Выполнить search», чтобы увидеть ответ и размер в токенах.</pre>
+            <pre id="pg-search-out" class="json-view">Нажмите «Выполнить search», чтобы увидеть ответ и доступные роли инструменты.</pre>
           </section>
 
           <section class="row-gap">
-            <h2 style="margin:0; font-size:1.05rem;">2. Выполнение цепочки (execute)</h2>
+            <h2 style="margin:0; font-size:1.05rem;">2. Выполнение и Репетиция (execute / dry_run)</h2>
             <div class="btn-group">
               <button type="button" class="small" id="preset-exec-chain">Создать платёж → чек</button>
               <button type="button" class="small" id="preset-exec-foreach">Пакет for_each</button>
               <button type="button" class="small" id="preset-exec-when">Условие when (demo-3)</button>
-              <button type="button" class="small" id="preset-exec-refund">Рискованный возврат (HITL)</button>
+              <button type="button" class="small" id="preset-exec-refund">Массовый возврат (для Dry-Run)</button>
             </div>
-            <textarea id="pg-exec-plan" class="code" rows="11"></textarea>
-            <div>
+            <textarea id="pg-exec-plan" class="code" rows="10"></textarea>
+            <div class="btn-group" style="align-items:center;">
+              <button type="button" class="warn-btn" id="btn-run-dryrun">Репетиция (Dry-Run)</button>
               <button type="button" class="primary" id="btn-run-exec">Выполнить execute</button>
-              <span id="pg-exec-meta" class="muted" style="margin-inline-start:0.6rem;"></span>
+              <span id="pg-exec-meta" class="muted"></span>
             </div>
-            <pre id="pg-exec-out" class="json-view">Выберите пресет или вставьте JSON-план и нажмите «Выполнить execute».</pre>
+            <div id="pg-dryrun-card" class="impact-box row-gap" hidden>
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem;">
+                <strong>Сводка последствий (Dry-Run — состояние API не изменено)</strong>
+                <span id="dryrun-hitl-badge" class="badge warn"></span>
+              </div>
+              <div id="dryrun-stats" class="kpi-sub"></div>
+              <div id="dryrun-mutations" class="row-gap"></div>
+            </div>
+            <pre id="pg-exec-out" class="json-view">Выберите пресет и нажмите «Репетиция (Dry-Run)» или «Выполнить execute».</pre>
           </section>
         </div>
       </div>
     </div>
 
-    <!-- TAB 3: CUSTOM ACTIONS -->
+    <!-- TAB 3: CUSTOM ACTIONS + PACKS -->
     <div role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden>
-      <div class="panel-box">
+      <div class="panel-box row-gap">
+        <div>
+          <h2 style="margin:0 0 0.55rem; font-size:1.05rem;">Витрина готовых бизнес-пакетов (установка в 1 клик)</h2>
+          <div id="packs-grid" class="cards-grid"></div>
+        </div>
         <div class="split-grid">
           <section class="row-gap">
             <h2 style="margin:0; font-size:1.05rem;">Сохранённые действия продавца</h2>
@@ -691,14 +597,14 @@
           </section>
           <section class="row-gap">
             <h2 style="margin:0; font-size:1.05rem;">Создать новое действие (save_action)</h2>
-            <input type="text" id="act-name" placeholder="Имя (латиница, например: payment_with_receipt)" value="payment_with_receipt">
+            <input type="text" id="act-name" placeholder="Имя (латиница)" value="payment_with_receipt">
             <input type="text" id="act-desc" placeholder="Описание для поиска" value="Получить платёж и его фискальный чек по payment_id">
             <input type="text" id="act-tags" placeholder="Теги через запятую" value="Payments, Receipts">
             <label class="muted">input_schema (JSON):
               <textarea id="act-schema" class="code" rows="5"></textarea>
             </label>
             <label class="muted">plan (JSON с $input и $ref):
-              <textarea id="act-plan" class="code" rows="8"></textarea>
+              <textarea id="act-plan" class="code" rows="7"></textarea>
             </label>
             <div>
               <button type="button" class="primary" id="btn-save-action">Сохранить на сервере</button>
@@ -738,7 +644,145 @@
       </div>
     </div>
 
-    <!-- TAB 5: REQUEST LOGS -->
+    <!-- TAB 5: ONBOARDING WIZARD & MULTI-AGENT ROLES -->
+    <div role="tabpanel" id="panel-connect" aria-labelledby="tab-connect" hidden>
+      <div class="panel-box row-gap">
+        <div class="split-grid">
+          <section class="subcard row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Мастер подключения ИИ-агента продавца</h2>
+            <div class="filter-row" style="margin-block-end:0;">
+              <select id="wiz-client" style="flex:1;">
+                <option value="cursor">Cursor (.cursor/mcp.json)</option>
+                <option value="claude">Claude Desktop (claude_desktop_config.json)</option>
+                <option value="vscode">VS Code MCP (.vscode/mcp.json)</option>
+                <option value="codex">Codex CLI / TOML</option>
+                <option value="cli">Встроенный Python CLI-агент</option>
+              </select>
+              <select id="wiz-agent" style="flex:1;">
+                <option value="">Без токена (роль по умолчанию)</option>
+              </select>
+            </div>
+            <pre id="wiz-snippet" class="json-view"></pre>
+            <div class="btn-group">
+              <button type="button" class="primary small" id="btn-copy-snippet">Скопировать конфиг</button>
+              <a class="btn-link small" href="/skill" download="SKILL.md">Скачать SKILL.md</a>
+              <button type="button" class="small" id="btn-test-conn">Проверить связь со шлюзом</button>
+              <span id="wiz-conn-status" class="muted"></span>
+            </div>
+          </section>
+
+          <section class="subcard row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Выпуск API-ключа для нового агента</h2>
+            <div class="filter-row" style="margin-block-end:0;">
+              <input type="text" id="new-agent-name" placeholder="Название (например: Бот поддержки)" style="flex:2;">
+              <select id="new-agent-role" style="flex:1;">
+                <option value="support">support</option>
+                <option value="analyst">analyst</option>
+                <option value="admin">admin</option>
+              </select>
+              <button type="button" class="primary" id="btn-create-agent">Выпустить ключ</button>
+            </div>
+            <div id="issued-token-box" class="impact-box" hidden>
+              <strong>Новый токен создан (сохраните и подставьте в конфиг):</strong>
+              <pre id="issued-token-val" class="json-view" style="margin-block-start:0.4rem;"></pre>
+            </div>
+            <div tabindex="0" role="region" aria-label="Выданные ключи агентов" class="table-wrapper">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Агент</th>
+                    <th>Роль</th>
+                    <th>Токен</th>
+                    <th>Управление</th>
+                  </tr>
+                </thead>
+                <tbody id="agents-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <div>
+          <h2 style="margin:0 0 0.55rem; font-size:1.05rem;">Матрица ролей доступа</h2>
+          <div id="roles-grid" class="cards-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 6: YOOKASSA WEBHOOKS -->
+    <div role="tabpanel" id="panel-webhooks" aria-labelledby="tab-webhooks" hidden>
+      <div class="panel-box row-gap">
+        <div class="split-grid">
+          <section class="subcard row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Автотриггер по событию ЮKassa</h2>
+            <div class="filter-row" style="margin-block-end:0;">
+              <select id="wh-event" style="flex:1;">
+                <option value="payment.waiting_for_capture">payment.waiting_for_capture</option>
+                <option value="payment.succeeded">payment.succeeded</option>
+                <option value="payment.canceled">payment.canceled</option>
+                <option value="refund.succeeded">refund.succeeded</option>
+              </select>
+              <select id="wh-action" style="flex:1;"></select>
+            </div>
+            <label class="muted">Маппинг аргументов из JSON уведомления (JSON):
+              <textarea id="wh-mapping" class="code" rows="3">{"payment_id": "object.id"}</textarea>
+            </label>
+            <div class="btn-group" style="align-items:center;">
+              <label class="switch-label"><input type="checkbox" id="wh-dryrun"><span>Запускать в режиме dry_run</span></label>
+              <button type="button" class="primary" id="btn-add-wh-rule">Создать правило</button>
+            </div>
+          </section>
+
+          <section class="subcard row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Симуляция входящего вебхука ЮKassa</h2>
+            <p class="muted" style="margin:0;">Отправляет тестовое уведомление на <span class="mono">POST /webhooks/yookassa</span> — срабатывают активные правила (и HITL, если включён).</p>
+            <div class="btn-group">
+              <button type="button" class="small primary" id="btn-sim-wh-capture">payment.waiting_for_capture (demo-3)</button>
+              <button type="button" class="small" id="btn-sim-wh-succeeded">payment.succeeded (demo-1)</button>
+            </div>
+            <pre id="wh-sim-out" class="json-view" style="max-block-size:160px;">Нажмите кнопку симуляции, чтобы увидеть реакцию шлюза.</pre>
+          </section>
+        </div>
+
+        <div class="split-grid">
+          <section class="row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Активные правила вебхуков</h2>
+            <div tabindex="0" role="region" aria-label="Таблица правил вебхуков" class="table-wrapper">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Событие</th>
+                    <th>Действие</th>
+                    <th>Маппинг</th>
+                    <th>Режим</th>
+                    <th>Удалить</th>
+                  </tr>
+                </thead>
+                <tbody id="wh-rules-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Журнал срабатываний вебхуков</h2>
+            <div tabindex="0" role="region" aria-label="Журнал вебхуков" class="table-wrapper">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Время</th>
+                    <th>Событие</th>
+                    <th>Действие</th>
+                    <th>Статус</th>
+                  </tr>
+                </thead>
+                <tbody id="wh-log-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 7: REQUEST LOGS -->
     <div role="tabpanel" id="panel-logs" aria-labelledby="tab-logs" hidden>
       <div class="panel-box row-gap">
         <div id="formula-note" class="muted"></div>
@@ -747,6 +791,7 @@
             <thead>
               <tr>
                 <th>Время</th>
+                <th>Агент (Роль)</th>
                 <th>Операция</th>
                 <th>Кратко</th>
                 <th>Статус</th>
@@ -773,17 +818,17 @@
     <div id="inspect-meta" class="muted" style="margin-block-end:0.75rem;"></div>
     <div class="split-grid">
       <div>
-        <div class="kpi-title" id="inspect-left-title">Исходник (OpenAPI / Конфиг)</div>
+        <div class="kpi-title" id="inspect-left-title">Исходник</div>
         <pre id="inspect-left" class="json-view"></pre>
       </div>
       <div>
-        <div class="kpi-title" id="inspect-right-title">Скомпилированный MCP-инструмент</div>
+        <div class="kpi-title" id="inspect-right-title">Скомпилированный инструмент</div>
         <pre id="inspect-right" class="json-view"></pre>
       </div>
     </div>
   </dialog>
 
-  <!-- MODAL: CONFIRM ACTION (HITL / DELETE) -->
+  <!-- MODAL: CONFIRM ACTION -->
   <dialog id="confirm-dialog" class="compact" aria-labelledby="confirm-title">
     <h2 id="confirm-title" style="margin-block-start:0;">Подтверждение действия</h2>
     <p id="confirm-body" class="muted"></p>
@@ -804,6 +849,12 @@
       actions: [],
       approvals: [],
       policy: { enabled: false, amount_threshold: 10000 },
+      packs: [],
+      roles: [],
+      agents: [],
+      knownTokens: {},
+      whRules: [],
+      whDeliveries: [],
       mapSource: "all",
       mapText: "",
       confirmCallback: null,
@@ -833,9 +884,15 @@
       },
       refund: {
         steps: [
-          { id: "ref", tool: "create_refund", arguments: { body: { payment_id: "demo-1", reason: "Проверка HITL" } } },
+          { id: "paid", tool: "list_payments", arguments: { status: "succeeded" } },
+          {
+            id: "refunds",
+            tool: "create_refund",
+            for_each: { "$ref": "paid" },
+            arguments: { body: { payment_id: { "$item": "id" }, reason: "Массовый возврат (проверка dry_run)" } },
+          },
         ],
-        return: ["ref"],
+        return: ["paid", "refunds"],
       },
     };
 
@@ -859,14 +916,10 @@
     }
 
     async function apiJson(url, options = {}) {
-      const resp = await fetch(url, {
-        headers: { "Content-Type": "application/json" },
-        ...options,
-      });
+      const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+      const resp = await fetch(url, { ...options, headers });
       const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        throw new Error(data.error || `HTTP ${resp.status}`);
-      }
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
       return data;
     }
 
@@ -877,18 +930,16 @@
     }
 
     function openInspect(title, meta, leftTitle, leftObj, rightTitle, rightObj) {
-      const dlg = document.getElementById("inspect-dialog");
       document.getElementById("inspect-title").textContent = title;
       document.getElementById("inspect-meta").textContent = meta;
       document.getElementById("inspect-left-title").textContent = leftTitle;
       document.getElementById("inspect-left").textContent = JSON.stringify(leftObj, null, 2);
       document.getElementById("inspect-right-title").textContent = rightTitle;
       document.getElementById("inspect-right").textContent = JSON.stringify(rightObj, null, 2);
-      dlg.showModal();
+      document.getElementById("inspect-dialog").showModal();
     }
 
     function openConfirm(title, body, previewObj, okLabel, isDanger, onConfirm) {
-      const dlg = document.getElementById("confirm-dialog");
       document.getElementById("confirm-title").textContent = title;
       document.getElementById("confirm-body").textContent = body;
       document.getElementById("confirm-preview").textContent = JSON.stringify(previewObj, null, 2);
@@ -896,7 +947,7 @@
       okBtn.textContent = okLabel;
       okBtn.className = isDanger ? "danger" : "primary";
       state.confirmCallback = onConfirm;
-      dlg.showModal();
+      document.getElementById("confirm-dialog").showModal();
     }
 
     function renderHeaderAndKpis() {
@@ -913,13 +964,10 @@
 
       document.getElementById("hitl-toggle").checked = Boolean(state.policy.enabled);
       const thrInput = document.getElementById("hitl-threshold");
-      if (document.activeElement !== thrInput) {
-        thrInput.value = String(state.policy.amount_threshold ?? 10000);
-      }
+      if (document.activeElement !== thrInput) thrInput.value = String(state.policy.amount_threshold ?? 10000);
 
       document.getElementById("kpi-tools").textContent = `${h.tools} → 3 в MCP`;
-      const toolsSub = document.getElementById("kpi-tools-sub");
-      toolsSub.replaceChildren(
+      document.getElementById("kpi-tools-sub").replaceChildren(
         el("span", { className: "badge openapi" }, `OpenAPI: ${h.openapi_tools}`),
         el("span", { className: "badge mcp" }, `Official MCP: ${h.upstream_mcp_tools}`),
         el("span", { className: "badge custom" }, `Custom: ${h.custom_actions}`)
@@ -951,8 +999,7 @@
       const diff = data.last_diff || {};
       const added = diff.added || [];
       const removed = diff.removed || [];
-      const diffText = document.getElementById("diff-text");
-      diffText.textContent =
+      document.getElementById("diff-text").textContent =
         `Всего в пуле: ${data.count} | Новых при последнем обновлении: ${added.length}` +
         (added.length ? ` (${added.join(", ")})` : "") +
         (removed.length ? ` | Удалено: ${removed.join(", ")}` : "");
@@ -968,7 +1015,6 @@
 
       const nodes = filtered.map((item) => {
         const row = el("div", { className: "mapping-row" });
-
         const left = el("div", { className: "row-gap", style: "gap:0.25rem;" });
         const leftTop = el("div", { className: "btn-group" });
         leftTop.append(sourceBadge(item.source));
@@ -976,10 +1022,7 @@
         if (item.is_new) leftTop.append(el("span", { className: "badge ok" }, "NEW"));
         left.append(leftTop);
 
-        const paramTags = (item.parameters || []).map((p) => {
-          const auto = p.auto_idempotence ? " (auto UUID)" : "";
-          return `${p.location}:${p.name}${auto}`;
-        });
+        const paramTags = (item.parameters || []).map((p) => `${p.location}:${p.name}${p.auto_idempotence ? " (auto UUID)" : ""}`);
         if (item.has_body) paramTags.push("body:json");
         left.append(el("div", { className: "muted" }, paramTags.length ? `Параметры: ${paramTags.join(", ")}` : item.description));
 
@@ -991,61 +1034,63 @@
         (item.tags || []).forEach((tag) => rightTop.append(el("span", { className: "badge openapi" }, tag)));
         right.append(rightTop);
         const req = (item.required_args || []).length ? item.required_args.join(", ") : "нет";
-        right.append(
-          el("div", { className: "muted" }, `Обязательные: ${req} | Схема: ${item.schema_tokens} ток. (${item.schema_bytes} Б)`)
-        );
+        right.append(el("div", { className: "muted" }, `Обязательные: ${req} | Схема: ${item.schema_tokens} ток. (${item.schema_bytes} Б)`));
 
         row.append(left, arrow, right);
         row.addEventListener("click", () => {
           const leftObj = item.source === "custom"
             ? { source: item.source, path: item.path, plan: item.plan }
-            : {
-                source: item.source,
-                method: item.method,
-                path: item.path,
-                operationId_explicit: item.operation_id_explicit,
-                parameters: item.parameters,
-                has_body: item.has_body,
-              };
-          const rightObj = {
-            mcp_tool_name: item.name,
-            tags: item.tags,
-            required_args: item.required_args,
-            input_schema: item.input_schema,
-            response_schema: item.response_schema,
-          };
-          openInspect(
-            `${item.name}`,
-            `${item.method} ${item.path} | Источник: ${item.source}`,
-            "Исходник (OpenAPI / Custom / Official MCP)",
-            leftObj,
-            "Скомпилированное описание в пуле шлюза",
-            rightObj
-          );
+            : { source: item.source, method: item.method, path: item.path, operationId_explicit: item.operation_id_explicit, parameters: item.parameters, has_body: item.has_body };
+          const rightObj = { mcp_tool_name: item.name, tags: item.tags, required_args: item.required_args, input_schema: item.input_schema, response_schema: item.response_schema };
+          openInspect(item.name, `${item.method} ${item.path} | Источник: ${item.source}`, "Исходник", leftObj, "Скомпилированная MCP-схема", rightObj);
         });
         return row;
       });
       container.replaceChildren(...(nodes.length ? nodes : [el("div", { className: "muted" }, "Ничего не найдено по текущему фильтру.")]));
     }
 
-    function renderActions() {
+    function renderPacksAndActions() {
+      const packsGrid = document.getElementById("packs-grid");
+      const packCards = state.packs.map((pack) => {
+        const card = el("article", { className: "subcard row-gap" });
+        const head = el("div", { style: "display:flex; justify-content:space-between; gap:0.5rem; align-items:flex-start;" });
+        head.append(el("strong", {}, pack.title));
+        const stBadge = pack.compatible
+          ? el("span", { className: "badge ok" }, `${pack.installed_count}/${pack.total_count} установлено`)
+          : el("span", { className: "badge warn" }, "Нужен другой OpenAPI");
+        head.append(stBadge);
+        card.append(head);
+        card.append(el("div", { className: "muted" }, pack.description));
+        card.append(el("div", { className: "mono muted" }, `Состав: ${pack.actions.map((a) => a.name).join(", ")}`));
+        const btn = el("button", { type: "button", className: pack.compatible ? "small primary" : "small" }, pack.compatible ? "Установить пакет (1 клик)" : `Нет операций: ${pack.missing_tools.join(", ")}`);
+        btn.disabled = !pack.compatible;
+        btn.addEventListener("click", async () => {
+          try {
+            const res = await apiJson(`/packs/${encodeURIComponent(pack.id)}/install`, { method: "POST" });
+            showToast(`Установлено действий: ${res.count}`);
+            await refreshAll();
+          } catch (err) {
+            showToast(err.message, true);
+          }
+        });
+        card.append(btn);
+        return card;
+      });
+      packsGrid.replaceChildren(...packCards);
+
       const tbody = document.getElementById("actions-tbody");
       const rows = state.actions.map((act) => {
         const tr = el("tr");
         tr.append(el("td", { "data-label": "Имя", className: "mono" }, act.name));
         tr.append(el("td", { "data-label": "Описание" }, act.description));
         const tagsTd = el("td", { "data-label": "Теги" });
-        (act.tags || []).forEach((t) => {
-          tagsTd.append(el("span", { className: "badge custom", style: "margin-inline-end:0.25rem;" }, t));
-        });
+        (act.tags || []).forEach((t) => tagsTd.append(el("span", { className: "badge custom", style: "margin-inline-end:0.25rem;" }, t)));
         tr.append(tagsTd);
 
         const opsTd = el("td", { "data-label": "Действия" });
         const grp = el("div", { className: "btn-group" });
         const btnInspect = el("button", { type: "button", className: "small" }, "Схема/План");
-        btnInspect.addEventListener("click", () => {
-          openInspect(act.name, `Создано: ${act.created_at}`, "input_schema", act.input_schema, "plan", act.plan);
-        });
+        btnInspect.addEventListener("click", () => openInspect(act.name, `Создано: ${act.created_at}`, "input_schema", act.input_schema, "plan", act.plan));
         const btnRun = el("button", { type: "button", className: "small primary" }, "В песочницу");
         btnRun.addEventListener("click", () => {
           const props = (act.input_schema && act.input_schema.properties) || {};
@@ -1062,30 +1107,23 @@
         });
         const btnDel = el("button", { type: "button", className: "small danger" }, "Удалить");
         btnDel.addEventListener("click", () => {
-          openConfirm(
-            `Удалить действие «${act.name}»?`,
-            "Действие будет удалено из памяти шлюза и с диска.",
-            { name: act.name, description: act.description },
-            "Удалить",
-            true,
-            async () => {
-              await apiJson(`/actions/${encodeURIComponent(act.name)}`, { method: "DELETE" });
-              showToast(`Удалено: ${act.name}`);
-              await refreshAll();
-            }
-          );
+          openConfirm(`Удалить действие «${act.name}»?`, "Действие будет удалено из памяти шлюза и с диска.", { name: act.name }, "Удалить", true, async () => {
+            await apiJson(`/actions/${encodeURIComponent(act.name)}`, { method: "DELETE" });
+            showToast(`Удалено: ${act.name}`);
+            await refreshAll();
+          });
         });
         grp.append(btnInspect, btnRun, btnDel);
         opsTd.append(grp);
         tr.append(opsTd);
         return tr;
       });
-      tbody.replaceChildren(...(rows.length ? rows : [el("tr", {}, "")]));
       if (!rows.length) {
         const emptyRow = el("tr");
-        const td = el("td", { colspan: "4", className: "muted" }, "Пока нет сохранённых кастомных действий. Создайте справа или через MCP save_action.");
-        emptyRow.append(td);
+        emptyRow.append(el("td", { colspan: "4", className: "muted" }, "Пока нет сохранённых действий. Нажмите «Установить пакет» выше или создайте своё справа."));
         tbody.replaceChildren(emptyRow);
+      } else {
+        tbody.replaceChildren(...rows);
       }
     }
 
@@ -1095,8 +1133,7 @@
         const tr = el("tr");
         tr.append(el("td", { "data-label": "ID", className: "mono" }, item.id));
         const stTd = el("td", { "data-label": "Статус" });
-        const cls = item.status === "executed" ? "ok" : item.status === "rejected" ? "err" : "warn";
-        stTd.append(el("span", { className: `badge ${cls}` }, item.status));
+        stTd.append(el("span", { className: `badge ${item.status === "executed" ? "ok" : item.status === "rejected" ? "err" : "warn"}` }, item.status));
         tr.append(stTd);
 
         const riskText = (item.risky_steps || []).map((r) => `[${r.step_id}] ${r.reason}`).join("; ");
@@ -1105,14 +1142,7 @@
         const planTd = el("td", { "data-label": "План" });
         const btnView = el("button", { type: "button", className: "small" }, "Посмотреть JSON");
         btnView.addEventListener("click", () => {
-          openInspect(
-            `Запрос подтверждения ${item.id}`,
-            `Статус: ${item.status} | Hash: ${item.plan_hash.slice(0, 12)}`,
-            "План",
-            item.plan,
-            "Результат / Риски",
-            { risky_steps: item.risky_steps, result: item.result, error: item.error }
-          );
+          openInspect(`Запрос подтверждения ${item.id}`, `Статус: ${item.status}`, "План", item.plan, "Риски / Результат", { risky_steps: item.risky_steps, result: item.result, error: item.error });
         });
         planTd.append(btnView);
         tr.append(planTd);
@@ -1122,22 +1152,12 @@
           const grp = el("div", { className: "btn-group" });
           const btnApp = el("button", { type: "button", className: "small primary" }, "Одобрить и выполнить");
           btnApp.addEventListener("click", () => {
-            openConfirm(
-              `Подтвердить и выполнить ${item.id}?`,
-              riskText,
-              item.plan,
-              "Одобрить и выполнить",
-              false,
-              async () => {
-                const res = await apiJson(`/approvals/${encodeURIComponent(item.id)}/approve`, {
-                  method: "POST",
-                  body: JSON.stringify({ execute: true }),
-                });
-                showToast(`Одобрено и выполнено: ${item.id}`);
-                document.getElementById("pg-exec-out").textContent = JSON.stringify(res, null, 2);
-                await refreshAll();
-              }
-            );
+            openConfirm(`Подтвердить и выполнить ${item.id}?`, riskText, item.plan, "Одобрить и выполнить", false, async () => {
+              const res = await apiJson(`/approvals/${encodeURIComponent(item.id)}/approve`, { method: "POST", body: JSON.stringify({ execute: true }) });
+              showToast(`Одобрено и выполнено: ${item.id}`);
+              document.getElementById("pg-exec-out").textContent = JSON.stringify(res, null, 2);
+              await refreshAll();
+            });
           });
           const btnRej = el("button", { type: "button", className: "small danger" }, "Отклонить");
           btnRej.addEventListener("click", async () => {
@@ -1162,6 +1182,140 @@
       }
     }
 
+    function renderWizardAndRoles() {
+      const sel = document.getElementById("wiz-agent");
+      const prevVal = sel.value;
+      const opts = [el("option", { value: "" }, "Без токена (роль по умолчанию)")];
+      state.agents.forEach((ag) => {
+        opts.push(el("option", { value: ag.id }, `${ag.name} (${ag.role})`));
+      });
+      sel.replaceChildren(...opts);
+      if ([...sel.options].some((o) => o.value === prevVal)) sel.value = prevVal;
+
+      updateWizardSnippet();
+
+      const tbody = document.getElementById("agents-tbody");
+      const rows = state.agents.map((ag) => {
+        const tr = el("tr");
+        tr.append(el("td", { "data-label": "Агент" }, ag.name));
+        const rTd = el("td", { "data-label": "Роль" });
+        rTd.append(el("span", { className: ag.role === "admin" ? "badge custom" : ag.role === "support" ? "badge warn" : "badge ok" }, ag.role));
+        tr.append(rTd);
+        tr.append(el("td", { "data-label": "Токен", className: "mono" }, ag.token_preview));
+        const opTd = el("td", { "data-label": "Управление" });
+        if (ag.from_env) {
+          opTd.append(el("span", { className: "muted" }, "из .env"));
+        } else {
+          const btnRev = el("button", { type: "button", className: "small danger" }, "Отозвать");
+          btnRev.addEventListener("click", async () => {
+            await apiJson(`/agents/${encodeURIComponent(ag.id)}`, { method: "DELETE" });
+            delete state.knownTokens[ag.id];
+            showToast(`Токен отозван: ${ag.name}`);
+            await refreshAll();
+          });
+          opTd.append(btnRev);
+        }
+        tr.append(opTd);
+        return tr;
+      });
+      if (!rows.length) {
+        const emptyRow = el("tr");
+        emptyRow.append(el("td", { colspan: "4", className: "muted" }, "Агенты с отдельными ключами ещё не созданы."));
+        tbody.replaceChildren(emptyRow);
+      } else {
+        tbody.replaceChildren(...rows);
+      }
+
+      const rolesGrid = document.getElementById("roles-grid");
+      rolesGrid.replaceChildren(
+        ...state.roles.map((r) => {
+          const card = el("article", { className: "subcard row-gap" });
+          const head = el("div", { style: "display:flex; justify-content:space-between; align-items:center;" });
+          head.append(el("strong", {}, `${r.label} (${r.name})`));
+          head.append(el("span", { className: "badge ok" }, `${r.allowed_tools_count} инстр.`));
+          card.append(head);
+          card.append(el("div", { className: "muted" }, r.description));
+          card.append(el("div", { className: "mono muted" }, `Методы: ${r.allowed_methods.join(", ")} | save_action: ${r.can_save_actions ? "да" : "нет"}`));
+          return card;
+        })
+      );
+    }
+
+    function updateWizardSnippet() {
+      const client = document.getElementById("wiz-client").value;
+      const agentId = document.getElementById("wiz-agent").value;
+      const token = (agentId && state.knownTokens[agentId]) ? state.knownTokens[agentId] : (agentId ? "<ВСТАВЬТЕ_ТОКЕН_АГЕНТА>" : "");
+      const mcpUrl = `${location.origin}/mcp`;
+      const headersBlock = token ? { Authorization: `Bearer ${token}` } : undefined;
+      let text = "";
+      if (client === "cursor" || client === "claude") {
+        const srv = headersBlock ? { url: mcpUrl, headers: headersBlock } : { url: mcpUrl };
+        text = JSON.stringify({ mcpServers: { "yookassa-gateway": srv } }, null, 2);
+      } else if (client === "vscode") {
+        const srv = headersBlock ? { type: "http", url: mcpUrl, headers: headersBlock } : { type: "http", url: mcpUrl };
+        text = JSON.stringify({ servers: { "yookassa-gateway": srv } }, null, 2);
+      } else if (client === "codex") {
+        text = `[mcp_servers.yookassa_gateway]\nurl = "${mcpUrl}"` + (token ? `\nbearer_token_env_var = "YOOKASSA_MCP_TOKEN"  # export YOOKASSA_MCP_TOKEN="${token}"` : "");
+      } else {
+        text = `MCP_URL=${mcpUrl} .venv/bin/python -m agent.main -i -v`;
+      }
+      document.getElementById("wiz-snippet").textContent = text;
+    }
+
+    function renderWebhooks() {
+      const actionSel = document.getElementById("wh-action");
+      const prevAct = actionSel.value;
+      const items = (state.mapping && state.mapping.items) || [];
+      const sorted = [...items].sort((a, b) => (a.source === "custom" ? -1 : 1) - (b.source === "custom" ? -1 : 1));
+      actionSel.replaceChildren(...sorted.map((it) => el("option", { value: it.name }, `${it.name} [${it.source}]`)));
+      if ([...actionSel.options].some((o) => o.value === prevAct)) actionSel.value = prevAct;
+
+      const rBody = document.getElementById("wh-rules-tbody");
+      const rRows = state.whRules.map((rule) => {
+        const tr = el("tr");
+        tr.append(el("td", { "data-label": "Событие", className: "mono" }, rule.event));
+        tr.append(el("td", { "data-label": "Действие", className: "mono" }, rule.action_name));
+        tr.append(el("td", { "data-label": "Маппинг", className: "mono" }, JSON.stringify(rule.argument_mapping)));
+        tr.append(el("td", { "data-label": "Режим" }, rule.dry_run ? "dry_run" : "боевой"));
+        const delTd = el("td", { "data-label": "Удалить" });
+        const btn = el("button", { type: "button", className: "small danger" }, "Удалить");
+        btn.addEventListener("click", async () => {
+          await apiJson(`/webhooks/rules/${encodeURIComponent(rule.id)}`, { method: "DELETE" });
+          showToast("Правило удалено");
+          await refreshAll();
+        });
+        delTd.append(btn);
+        tr.append(delTd);
+        return tr;
+      });
+      rBody.replaceChildren(...(rRows.length ? rRows : [el("tr", {}, "")]));
+      if (!rRows.length) {
+        const er = el("tr");
+        er.append(el("td", { colspan: "5", className: "muted" }, "Правил пока нет. Установите стартовый пакет (например, capture_if_pending) и создайте правило."));
+        rBody.replaceChildren(er);
+      }
+
+      const lBody = document.getElementById("wh-log-tbody");
+      const lRows = state.whDeliveries.map((d) => {
+        const tr = el("tr");
+        const timeStr = (d.timestamp || "").split("T")[1]?.slice(0, 8) || d.timestamp;
+        tr.append(el("td", { "data-label": "Время", className: "mono" }, timeStr));
+        tr.append(el("td", { "data-label": "Событие", className: "mono" }, d.event));
+        tr.append(el("td", { "data-label": "Действие", className: "mono" }, d.action_name));
+        const stTd = el("td", { "data-label": "Статус" });
+        stTd.append(el("span", { className: `badge ${d.status === "ok" ? "ok" : d.status === "error" ? "err" : "warn"}` }, d.status));
+        tr.append(stTd);
+        return tr;
+      });
+      if (!lRows.length) {
+        const er = el("tr");
+        er.append(el("td", { colspan: "4", className: "muted" }, "Входящих вебхуков ещё не было."));
+        lBody.replaceChildren(er);
+      } else {
+        lBody.replaceChildren(...lRows);
+      }
+    }
+
     function renderLogs() {
       const m = state.metrics;
       if (!m) return;
@@ -1171,11 +1325,12 @@
         const tr = el("tr");
         const timeStr = (ev.timestamp || "").split("T")[1]?.slice(0, 8) || ev.timestamp;
         tr.append(el("td", { "data-label": "Время", className: "mono" }, timeStr));
+        tr.append(el("td", { "data-label": "Агент (Роль)", className: "mono" }, `${ev.agent_name || "default"} (${ev.agent_role || "admin"})`));
         tr.append(el("td", { "data-label": "Операция", className: "mono" }, ev.kind));
         tr.append(el("td", { "data-label": "Кратко", className: "mono" }, ev.summary));
 
         const stTd = el("td", { "data-label": "Статус" });
-        const cls = ev.status === "ok" ? "ok" : ev.status === "approval_required" ? "warn" : "err";
+        const cls = ev.status === "ok" ? "ok" : (ev.status === "approval_required" || ev.status === "dry_run") ? "warn" : "err";
         stTd.append(el("span", { className: `badge ${cls}` }, ev.status));
         tr.append(stTd);
 
@@ -1187,14 +1342,7 @@
         const detTd = el("td", { "data-label": "Детали" });
         const btn = el("button", { type: "button", className: "small" }, "Открыть");
         btn.addEventListener("click", () => {
-          openInspect(
-            `Событие ${ev.id}`,
-            `${ev.kind} | ${ev.duration_ms} мс | статус: ${ev.status}`,
-            "Метаданные события",
-            ev,
-            "Превью ответа",
-            ev.response_preview
-          );
+          openInspect(`Событие ${ev.id}`, `${ev.kind} | Агент: ${ev.agent_name} (${ev.agent_role}) | ${ev.duration_ms} мс`, "Метаданные события", ev, "Превью ответа", ev.response_preview);
         });
         detTd.append(btn);
         tr.append(detTd);
@@ -1202,22 +1350,61 @@
       });
       if (!rows.length) {
         const emptyRow = el("tr");
-        emptyRow.append(el("td", { colspan: "9", className: "muted" }, "Запросов пока не было. Запустите search/execute во вкладке «Песочница» или подключите ИИ-агента."));
+        emptyRow.append(el("td", { colspan: "10", className: "muted" }, "Запросов пока не было. Запустите search/execute во вкладке «Песочница» или подключите ИИ-агента."));
         tbody.replaceChildren(emptyRow);
       } else {
         tbody.replaceChildren(...rows);
       }
     }
 
+    function renderDryRunCard(report) {
+      const box = document.getElementById("pg-dryrun-card");
+      if (!report || !report.dry_run) {
+        box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      const s = report.summary;
+      const badge = document.getElementById("dryrun-hitl-badge");
+      badge.textContent = s.would_require_approval ? "При боевом запуске потребует HITL" : (s.risky_steps_count > 0 ? `Рискованных шагов: ${s.risky_steps_count}` : "Безопасно");
+      badge.className = s.risky_steps_count > 0 ? "badge warn" : "badge ok";
+
+      document.getElementById("dryrun-stats").replaceChildren(
+        el("span", { className: "badge openapi" }, `Выполнено GET: ${s.read_calls_executed}`),
+        el("span", { className: "badge custom" }, `Запланировано мутаций: ${s.mutations_planned}`),
+        el("span", { className: "badge openapi" }, `Пропущено (when): ${s.steps_skipped}`),
+        el("span", { className: "badge openapi" }, `Сумма: ${s.total_amount_minor} коп.`),
+        el("span", { className: "badge openapi" }, `Задетые ID: ${s.affected_ids.length ? s.affected_ids.join(", ") : "новые/нет"}`)
+      );
+
+      const mutBox = document.getElementById("dryrun-mutations");
+      mutBox.replaceChildren(
+        ...report.planned_mutations.map((m) => {
+          const item = el("div", { className: "subcard", style: "padding:0.55rem 0.75rem;" });
+          const top = el("div", { className: "btn-group" });
+          top.append(el("span", { className: "mono", style: "font-weight:700;" }, `[${m.step_id}] ${m.method} ${m.path} → ${m.tool}`));
+          if (m.depends_on.length) top.append(el("span", { className: "badge openapi" }, `зависит от: ${m.depends_on.join(", ")}`));
+          if (m.risk_reasons.length) top.append(el("span", { className: "badge err" }, m.risk_reasons.join("; ")));
+          item.append(top);
+          return item;
+        })
+      );
+    }
+
     async function refreshAll() {
       try {
-        const [health, metrics, mapping, actions, approvals, policy] = await Promise.all([
+        const [health, metrics, mapping, actions, approvals, policy, packs, roles, agents, whRules, whLog] = await Promise.all([
           apiJson("/health"),
           apiJson("/metrics"),
           apiJson("/mapping"),
           apiJson("/actions"),
           apiJson("/approvals"),
           apiJson("/policy"),
+          apiJson("/packs"),
+          apiJson("/roles"),
+          apiJson("/agents"),
+          apiJson("/webhooks/rules"),
+          apiJson("/webhooks/log"),
         ]);
         state.health = health;
         state.metrics = metrics;
@@ -1225,10 +1412,18 @@
         state.actions = actions.actions || [];
         state.approvals = approvals.approvals || [];
         state.policy = policy;
+        state.packs = packs.packs || [];
+        state.roles = roles.roles || [];
+        state.agents = agents.agents || [];
+        state.whRules = whRules.rules || [];
+        state.whDeliveries = whLog.deliveries || [];
+
         renderHeaderAndKpis();
         renderMapping();
-        renderActions();
+        renderPacksAndActions();
         renderApprovals();
+        renderWizardAndRoles();
+        renderWebhooks();
         renderLogs();
       } catch (err) {
         showToast(`Ошибка обновления: ${err.message}`, true);
@@ -1236,13 +1431,10 @@
     }
 
     function selectTab(tabId) {
-      const tabs = document.querySelectorAll('[role="tab"]');
-      const panels = document.querySelectorAll('[role="tabpanel"]');
-      tabs.forEach((t) => {
-        const active = t.id === tabId;
-        t.setAttribute("aria-selected", active ? "true" : "false");
+      document.querySelectorAll('[role="tab"]').forEach((t) => {
+        t.setAttribute("aria-selected", t.id === tabId ? "true" : "false");
       });
-      panels.forEach((p) => {
+      document.querySelectorAll('[role="tabpanel"]').forEach((p) => {
         p.hidden = p.getAttribute("aria-labelledby") !== tabId;
       });
     }
@@ -1251,9 +1443,7 @@
       tab.addEventListener("click", () => selectTab(tab.id));
     });
 
-    document.getElementById("inspect-close").addEventListener("click", () => {
-      document.getElementById("inspect-dialog").close();
-    });
+    document.getElementById("inspect-close").addEventListener("click", () => document.getElementById("inspect-dialog").close());
     const confirmDialog = document.getElementById("confirm-dialog");
     confirmDialog.addEventListener("close", async () => {
       const ret = confirmDialog.returnValue;
@@ -1261,11 +1451,7 @@
       const cb = state.confirmCallback;
       state.confirmCallback = null;
       if (ret === "confirm" && cb) {
-        try {
-          await cb();
-        } catch (err) {
-          showToast(err.message, true);
-        }
+        try { await cb(); } catch (err) { showToast(err.message, true); }
       }
     });
 
@@ -1274,51 +1460,35 @@
         const rep = await apiJson("/reload", { method: "POST" });
         showToast(`Обновлено: tools=${rep.tools}, новых=${(rep.added || []).length}`);
         await refreshAll();
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      } catch (err) { showToast(err.message, true); }
     });
 
     document.getElementById("hitl-toggle").addEventListener("change", async (e) => {
       try {
-        const pol = await apiJson("/policy", {
-          method: "POST",
-          body: JSON.stringify({ enabled: e.target.checked }),
-        });
-        state.policy = pol;
-        showToast(`HITL ${pol.enabled ? "включён" : "выключен"}`);
+        state.policy = await apiJson("/policy", { method: "POST", body: JSON.stringify({ enabled: e.target.checked }) });
+        showToast(`HITL ${state.policy.enabled ? "включён" : "выключен"}`);
         await refreshAll();
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      } catch (err) { showToast(err.message, true); }
     });
 
     document.getElementById("btn-save-threshold").addEventListener("click", async () => {
       const thr = Number(document.getElementById("hitl-threshold").value);
       try {
-        state.policy = await apiJson("/policy", {
-          method: "POST",
-          body: JSON.stringify({ amount_threshold: thr }),
-        });
+        state.policy = await apiJson("/policy", { method: "POST", body: JSON.stringify({ amount_threshold: thr }) });
         showToast(`Порог HITL: ${thr} коп.`);
         await refreshAll();
-      } catch (err) {
-        showToast(err.message, true);
-      }
+      } catch (err) { showToast(err.message, true); }
     });
 
     document.getElementById("map-filter-text").addEventListener("input", (e) => {
       state.mapText = e.target.value;
       renderMapping();
     });
-
     document.getElementById("map-source-filters").addEventListener("click", (e) => {
       const btn = e.target.closest("button[data-source]");
       if (!btn) return;
       state.mapSource = btn.getAttribute("data-source");
-      document.querySelectorAll("#map-source-filters button").forEach((b) => {
-        b.classList.toggle("primary", b === btn);
-      });
+      document.querySelectorAll("#map-source-filters button").forEach((b) => b.classList.toggle("primary", b === btn));
       renderMapping();
     });
 
@@ -1334,27 +1504,29 @@
     searchModeSel.addEventListener("change", syncSearchModeUi);
 
     document.getElementById("preset-search-regex").addEventListener("click", () => {
-      searchModeSel.value = "filter";
-      syncSearchModeUi();
+      searchModeSel.value = "filter"; syncSearchModeUi();
       document.getElementById("pg-search-query").value = "payment|receipt";
       document.getElementById("pg-search-tag").value = "";
       document.getElementById("pg-search-method").value = "";
       document.getElementById("pg-search-schemas").checked = false;
     });
     document.getElementById("preset-search-custom").addEventListener("click", () => {
-      searchModeSel.value = "filter";
-      syncSearchModeUi();
+      searchModeSel.value = "filter"; syncSearchModeUi();
       document.getElementById("pg-search-query").value = "";
       document.getElementById("pg-search-tag").value = "Custom";
       document.getElementById("pg-search-method").value = "";
       document.getElementById("pg-search-schemas").checked = true;
     });
     document.getElementById("preset-search-code").addEventListener("click", () => {
-      searchModeSel.value = "code";
-      syncSearchModeUi();
+      searchModeSel.value = "code"; syncSearchModeUi();
       document.getElementById("pg-search-code").value =
         "[{'name': t['name'], 'method': t['method'], 'required_args': t['required_args'], 'source': t['source']} for t in tools]";
     });
+
+    function selectedRoleHeaders() {
+      const role = document.getElementById("pg-role-select").value;
+      return { "X-Agent-Role": role, "X-Agent-Name": `ui-${role}` };
+    }
 
     document.getElementById("btn-run-search").addEventListener("click", async () => {
       const payload = searchModeSel.value === "code"
@@ -1367,7 +1539,7 @@
           };
       const t0 = performance.now();
       try {
-        const res = await apiJson("/api/search", { method: "POST", body: JSON.stringify(payload) });
+        const res = await apiJson("/api/search", { method: "POST", headers: selectedRoleHeaders(), body: JSON.stringify(payload) });
         document.getElementById("pg-search-out").textContent = JSON.stringify(res, null, 2);
         document.getElementById("pg-search-meta").textContent = `OK (${(performance.now() - t0).toFixed(0)} мс)`;
       } catch (err) {
@@ -1377,7 +1549,7 @@
       await refreshAll();
     });
 
-    document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.chain, null, 2);
+    document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.refund, null, 2);
     document.getElementById("preset-exec-chain").addEventListener("click", () => {
       document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.chain, null, 2);
     });
@@ -1391,22 +1563,31 @@
       document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.refund, null, 2);
     });
 
-    document.getElementById("btn-run-exec").addEventListener("click", async () => {
+    async function runPlaygroundExecute(isDryRun) {
       const t0 = performance.now();
       try {
         const plan = JSON.parse(document.getElementById("pg-exec-plan").value);
-        const res = await apiJson("/api/execute", { method: "POST", body: JSON.stringify({ plan }) });
+        const res = await apiJson("/api/execute", {
+          method: "POST",
+          headers: selectedRoleHeaders(),
+          body: JSON.stringify({ plan, dry_run: isDryRun }),
+        });
+        renderDryRunCard(isDryRun ? res : null);
         document.getElementById("pg-exec-out").textContent = JSON.stringify(res, null, 2);
         document.getElementById("pg-exec-meta").textContent =
-          res.status === "approval_required"
-            ? "Требуется HITL подтверждение!"
-            : `OK (${(performance.now() - t0).toFixed(0)} мс)`;
+          isDryRun
+            ? `Dry-Run OK (${(performance.now() - t0).toFixed(0)} мс)`
+            : (res.status === "approval_required" ? "Требуется HITL подтверждение!" : `OK (${(performance.now() - t0).toFixed(0)} мс)`);
       } catch (err) {
+        renderDryRunCard(null);
         document.getElementById("pg-exec-out").textContent = err.message;
-        document.getElementById("pg-exec-meta").textContent = "Ошибка";
+        document.getElementById("pg-exec-meta").textContent = "Ошибка / Доступ запрещён";
       }
       await refreshAll();
-    });
+    }
+
+    document.getElementById("btn-run-dryrun").addEventListener("click", () => runPlaygroundExecute(true));
+    document.getElementById("btn-run-exec").addEventListener("click", () => runPlaygroundExecute(false));
 
     document.getElementById("act-schema").value = JSON.stringify({
       type: "object",
@@ -1424,8 +1605,7 @@
 
     document.getElementById("btn-save-action").addEventListener("click", async () => {
       try {
-        const tags = document.getElementById("act-tags").value
-          .split(",").map((s) => s.trim()).filter(Boolean);
+        const tags = document.getElementById("act-tags").value.split(",").map((s) => s.trim()).filter(Boolean);
         const payload = {
           name: document.getElementById("act-name").value.trim(),
           description: document.getElementById("act-desc").value.trim(),
@@ -1436,16 +1616,82 @@
         const res = await apiJson("/api/actions", { method: "POST", body: JSON.stringify(payload) });
         showToast(`Сохранено действие: ${res.name}`);
         await refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    });
+
+    document.getElementById("wiz-client").addEventListener("change", updateWizardSnippet);
+    document.getElementById("wiz-agent").addEventListener("change", updateWizardSnippet);
+    document.getElementById("btn-copy-snippet").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(document.getElementById("wiz-snippet").textContent);
+        showToast("Конфиг скопирован в буфер обмена");
+      } catch {
+        showToast("Не удалось скопировать автоматически — выделите текст вручную", true);
+      }
+    });
+    document.getElementById("btn-test-conn").addEventListener("click", async () => {
+      const elSt = document.getElementById("wiz-conn-status");
+      try {
+        const h = await apiJson("/health");
+        elSt.textContent = `Связь OK: ${h.tools} инструментов готовы`;
       } catch (err) {
-        showToast(err.message, true);
+        elSt.textContent = `Ошибка: ${err.message}`;
       }
     });
 
+    document.getElementById("btn-create-agent").addEventListener("click", async () => {
+      try {
+        const res = await apiJson("/agents", {
+          method: "POST",
+          body: JSON.stringify({
+            name: document.getElementById("new-agent-name").value,
+            role: document.getElementById("new-agent-role").value,
+          }),
+        });
+        state.knownTokens[res.agent.id] = res.token;
+        document.getElementById("issued-token-box").hidden = false;
+        document.getElementById("issued-token-val").textContent = res.token;
+        document.getElementById("new-agent-name").value = "";
+        showToast(`Выпущен ключ для ${res.agent.name} (${res.agent.role})`);
+        await refreshAll();
+        document.getElementById("wiz-agent").value = res.agent.id;
+        updateWizardSnippet();
+      } catch (err) { showToast(err.message, true); }
+    });
+
+    document.getElementById("btn-add-wh-rule").addEventListener("click", async () => {
+      try {
+        const res = await apiJson("/webhooks/rules", {
+          method: "POST",
+          body: JSON.stringify({
+            event: document.getElementById("wh-event").value,
+            action_name: document.getElementById("wh-action").value,
+            argument_mapping: JSON.parse(document.getElementById("wh-mapping").value),
+            dry_run: document.getElementById("wh-dryrun").checked,
+          }),
+        });
+        showToast(`Правило создано: ${res.rule.event} -> ${res.rule.action_name}`);
+        await refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    });
+
+    async function simulateWebhook(event, obj) {
+      try {
+        const res = await apiJson("/webhooks/yookassa", {
+          method: "POST",
+          body: JSON.stringify({ type: "notification", event, object: obj }),
+        });
+        document.getElementById("wh-sim-out").textContent = JSON.stringify(res, null, 2);
+        showToast(`Вебхук ${event}: сработало правил ${res.matched_rules}`);
+        await refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    }
+    document.getElementById("btn-sim-wh-capture").addEventListener("click", () => simulateWebhook("payment.waiting_for_capture", { id: "demo-3", status: "waiting_for_capture" }));
+    document.getElementById("btn-sim-wh-succeeded").addEventListener("click", () => simulateWebhook("payment.succeeded", { id: "demo-1", status: "succeeded" }));
+
     refreshAll();
     setInterval(() => {
-      if (document.getElementById("autorefresh-toggle").checked && !document.hidden) {
-        refreshAll();
-      }
+      if (document.getElementById("autorefresh-toggle").checked && !document.hidden) refreshAll();
     }, 2000);
   </script>
 </body>

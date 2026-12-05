@@ -693,6 +693,10 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
                 ui_resp = (await http.get(gw_url + "/ui")).raise_for_status()
                 assert "color-scheme" in ui_resp.text
                 assert "OpenAPI ↔ MCP" in ui_resp.text
+                assert "Репетиция (Dry-Run)" in ui_resp.text
+                assert "Подключение и роли" in ui_resp.text
+                assert "Вебхуки ЮKassa" in ui_resp.text
+                assert "Витрина готовых бизнес-пакетов" in ui_resp.text
 
                 # Playground /api/search, /api/execute, /api/actions
                 s_resp = (
