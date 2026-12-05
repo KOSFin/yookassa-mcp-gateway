@@ -1,6 +1,7 @@
 """Compile a supported subset of OpenAPI 3 into in-memory tool definitions."""
 
 import asyncio
+import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,6 +14,18 @@ from jsonschema import Draft202012Validator
 
 METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "trace"}
 PATH_PARAMETER = re.compile(r"\{([^{}]+)\}")
+BLOCKED_HEADERS = frozenset(
+    {
+        "host",
+        "authorization",
+        "proxy-authorization",
+        "cookie",
+        "content-length",
+        "transfer-encoding",
+        "connection",
+        "upgrade",
+    }
+)
 
 
 class OpenAPILoader(yaml.SafeLoader):
@@ -32,6 +45,9 @@ class Parameter:
     name: str
     location: str
     explode: bool = True
+    style: str = "form"
+    required: bool = False
+    auto_idempotence: bool = False
 
 
 @dataclass(frozen=True)
@@ -44,6 +60,8 @@ class Tool:
     has_body: bool
     input_schema: dict[str, Any]
     response_schema: dict[str, Any] | bool | None
+    summary: str = ""
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -52,14 +70,18 @@ class Compilation:
     skipped: dict[str, str]
 
 
-async def load_openapi(source: str, http: httpx.AsyncClient) -> dict:
-    if source.startswith(("http://", "https://")):
-        response = await http.get(source)
-        response.raise_for_status()
-        raw = response.content
-    else:
-        raw = await asyncio.to_thread(Path(source).read_bytes)
-    document = await asyncio.to_thread(yaml.load, raw, Loader=OpenAPILoader)
+@dataclass(frozen=True)
+class LoadedSpec:
+    raw: bytes
+    sha256: str
+    document: dict | None
+    etag: str | None = None
+    last_modified: str | None = None
+    not_modified: bool = False
+
+
+def _parse_openapi_bytes(raw: bytes) -> dict:
+    document = yaml.load(raw, Loader=OpenAPILoader)
     if not isinstance(document, dict) or not re.fullmatch(
         r"3\.[01]\.\d+", str(document.get("openapi", ""))
     ):
@@ -67,6 +89,59 @@ async def load_openapi(source: str, http: httpx.AsyncClient) -> dict:
     if not isinstance(document.get("paths"), dict):
         raise ValueError("Expected a paths object")
     return document
+
+
+async def fetch_openapi(
+    source: str,
+    http: httpx.AsyncClient,
+    *,
+    etag: str | None = None,
+    last_modified: str | None = None,
+) -> LoadedSpec:
+    """Fetch and parse an OpenAPI spec from HTTP(S) or a local file path."""
+    resp_etag = etag
+    resp_last_modified = last_modified
+    if source.startswith(("http://", "https://")):
+        headers: dict[str, str] = {}
+        if etag:
+            headers["If-None-Match"] = etag
+        if last_modified:
+            headers["If-Modified-Since"] = last_modified
+        response = await http.get(source, headers=headers)
+        if response.status_code == 304:
+            return LoadedSpec(
+                raw=b"",
+                sha256="",
+                document=None,
+                etag=response.headers.get("etag") or etag,
+                last_modified=response.headers.get("last-modified") or last_modified,
+                not_modified=True,
+            )
+        response.raise_for_status()
+        raw = response.content
+        resp_etag = response.headers.get("etag")
+        resp_last_modified = response.headers.get("last-modified")
+    else:
+        raw = await asyncio.to_thread(Path(source).read_bytes)
+
+    sha256 = hashlib.sha256(raw).hexdigest()
+    document = await asyncio.to_thread(_parse_openapi_bytes, raw)
+    return LoadedSpec(
+        raw=raw,
+        sha256=sha256,
+        document=document,
+        etag=resp_etag,
+        last_modified=resp_last_modified,
+        not_modified=False,
+    )
+
+
+async def load_openapi(source: str, http: httpx.AsyncClient) -> dict:
+    """Load and validate an OpenAPI 3.0/3.1 document from file or HTTP(S)."""
+    loaded = await fetch_openapi(source, http)
+    if loaded.document is None:
+        raise ValueError("OpenAPI document was not returned")
+    return loaded.document
 
 
 def pointer(document: dict, ref: str) -> Any:
@@ -126,13 +201,34 @@ class Schemas:
         for key in ("allOf", "anyOf", "oneOf", "prefixItems"):
             if key in result:
                 result[key] = [self.convert(item) for item in result[key]]
-        for key in ("items", "additionalProperties", "not", "contains", "if", "then", "else",
-                    "propertyNames", "unevaluatedProperties", "unevaluatedItems"):
+        for key in (
+            "items",
+            "additionalProperties",
+            "not",
+            "contains",
+            "if",
+            "then",
+            "else",
+            "propertyNames",
+            "unevaluatedProperties",
+            "unevaluatedItems",
+        ):
             if key in result:
                 result[key] = self.convert(result[key])
+        if "pattern" in result and isinstance(result["pattern"], str):
+            try:
+                re.compile(result["pattern"])
+            except re.error:
+                result["x-original-pattern"] = result.pop("pattern")
         if self.openapi_30:
-            if result.pop("nullable", False) and isinstance(result.get("type"), str):
-                result["type"] = [result["type"], "null"]
+            if result.pop("nullable", False):
+                if isinstance(result.get("type"), str):
+                    result["type"] = [result["type"], "null"]
+                else:
+                    for key in ("oneOf", "anyOf"):
+                        if key in result and isinstance(result[key], list):
+                            if {"type": "null"} not in result[key]:
+                                result[key] = [*result[key], {"type": "null"}]
             for limit, exclusive in (("minimum", "exclusiveMinimum"), ("maximum", "exclusiveMaximum")):
                 if result.pop(exclusive, False) and limit in result:
                     result[exclusive] = result.pop(limit)
@@ -164,11 +260,15 @@ def compile_operation(document: dict, path: str, method: str, item: dict, operat
 
     fallback_name = re.sub(r"[^a-zA-Z0-9]+", "_", f"{method}{path}").strip("_").lower()
     name = operation.get("operationId") or fallback_name
-    description = operation.get("summary") or operation.get("description") or f"{method.upper()} {path}"
+    summary = str(operation.get("summary") or "")
+    tags = tuple(str(tag) for tag in operation.get("tags", []) if isinstance(tag, str))
+    description = summary or operation.get("description") or f"{method.upper()} {path}"
+
     schemas = Schemas(document)
-    properties = {}
-    required = []
-    parameters = []
+    properties: dict[str, Any] = {}
+    required: list[str] = []
+    parameters: list[Parameter] = []
+
     body = operation.get("requestBody")
     if body is not None:
         body = resolve(document, body)
@@ -185,40 +285,95 @@ def compile_operation(document: dict, path: str, method: str, item: dict, operat
         merged[parameter["in"], parameter["name"]] = parameter
 
     for (location, key), parameter in merged.items():
-        if location not in {"path", "query"}:
+        if location not in {"path", "query", "header"}:
             if parameter.get("required"):
                 raise Unsupported(f"Required {location} parameter: {key}")
             continue
-        style = "form" if location == "query" else "simple"
-        if parameter.get("style", style) != style or "content" in parameter or parameter.get("allowReserved"):
+
+        if location == "header" and key.lower() in BLOCKED_HEADERS:
+            if parameter.get("required"):
+                raise Unsupported(f"Blocked required header parameter: {key}")
+            continue
+
+        default_style = "form" if location == "query" else "simple"
+        style = parameter.get("style", default_style)
+        if "content" in parameter or parameter.get("allowReserved"):
             raise Unsupported(f"Unsupported serialization for {location} parameter: {key}")
+
         schema = parameter.get("schema", {})
         resolved = resolve(document, schema) if isinstance(schema, dict) else {}
-        if resolved.get("type") == "object" or (
-            location == "path" and resolved.get("type") == "array"
-        ):
-            raise Unsupported(f"Unsupported type for {location} parameter: {key}")
+        resolved_type = resolved.get("type")
+
+        if location == "query":
+            explode = parameter.get("explode", style in {"form", "deepObject"})
+            if style == "form":
+                if resolved_type == "object":
+                    raise Unsupported(f"Unsupported type for {location} parameter: {key}")
+            elif style == "deepObject":
+                if not explode or resolved_type != "object":
+                    raise Unsupported(f"Unsupported serialization for {location} parameter: {key}")
+            else:
+                raise Unsupported(f"Unsupported serialization for {location} parameter: {key}")
+        else:
+            explode = parameter.get("explode", False)
+            if style != "simple":
+                raise Unsupported(f"Unsupported serialization for {location} parameter: {key}")
+            if resolved_type in {"object", "array"}:
+                raise Unsupported(f"Unsupported type for {location} parameter: {key}")
+
         argument = key
         while argument in properties:
             argument = f"{location}_{argument}"
+
+        auto_idempotence = location == "header" and key.lower() == "idempotence-key"
         converted = schemas.convert(schema)
-        if isinstance(converted, dict) and parameter.get("description"):
-            converted = {**converted, "description": parameter["description"]}
+        if isinstance(converted, dict):
+            desc = parameter.get("description") or converted.get("description") or ""
+            if auto_idempotence:
+                suffix = "Auto-generated UUID if omitted."
+                desc = f"{desc} ({suffix})" if desc else suffix
+            if desc:
+                converted = {**converted, "description": desc}
+
         properties[argument] = converted
-        if location == "path" or parameter.get("required"):
+        is_required = location == "path" or (bool(parameter.get("required")) and not auto_idempotence)
+        if is_required:
             required.append(argument)
-        parameters.append(Parameter(argument, key, location, parameter.get("explode", style == "form")))
+        parameters.append(
+            Parameter(
+                argument=argument,
+                name=key,
+                location=location,
+                explode=bool(explode),
+                style=style,
+                required=is_required,
+                auto_idempotence=auto_idempotence,
+            )
+        )
 
     placeholders = set(PATH_PARAMETER.findall(path))
     if placeholders != {p.name for p in parameters if p.location == "path"}:
         raise ValueError(f"Path parameters do not match {path}")
-    input_schema = schemas.finish({
-        "type": "object", "properties": properties, "required": required, "additionalProperties": False,
-    })
+    input_schema = schemas.finish(
+        {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": False,
+        }
+    )
     Draft202012Validator.check_schema(input_schema)
     return Tool(
-        name, description, method.upper(), path, tuple(parameters), body is not None,
-        input_schema, response_schema(document, operation),
+        name=name,
+        description=description,
+        method=method.upper(),
+        path=path,
+        parameters=tuple(parameters),
+        has_body=body is not None,
+        input_schema=input_schema,
+        response_schema=response_schema(document, operation),
+        summary=summary,
+        tags=tags,
     )
 
 
