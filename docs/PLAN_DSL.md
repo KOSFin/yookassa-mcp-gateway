@@ -220,3 +220,13 @@
   "return": ["capture_p3", "optional_missing"]
 }
 ```
+
+---
+
+## Режим репетиции (`dry_run: true`)
+
+Вызов `execute(plan=..., dry_run=true)` (а также `POST /api/execute` с `"dry_run": true`) прогоняет план в режиме анализа последствий **без реальных мутаций**:
+- все `GET`-шаги выполняются по-настоящему, чтобы подставить актуальные элементы `for_each` и условия `when`;
+- `GET`-шаги, зависящие от результатов предыдущих мутаций, симулируются и помечаются как `simulated_dependent_read`;
+- ни один `POST`/`PUT`/`PATCH`/`DELETE` шаг не отправляется в REST API и не попадает в HITL-очередь;
+- в ответе возвращаются `summary` (`read_calls_executed`, `mutations_planned`, `steps_skipped`, `affected_tools`, `affected_ids`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`), `planned_mutations` (каждая с `depends_on`), `read_results` и `step_trace`.

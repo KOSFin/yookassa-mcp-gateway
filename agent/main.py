@@ -23,6 +23,7 @@ SYSTEM = (
     "   - If `include_schemas=True` is too large (>16 KiB) or you need custom projection, use Code Mode: "
     "`search(code=\"[{'name': t['name'], 'required_args': t['required_args'], 'props': list(t['input_schema']['properties'].keys())} for t in tools if t['name'] == 'post_payments']\")`.\n"
     "2. Call the `execute` tool with a declarative `plan`:\n"
+    "   - Pass `dry_run: true` on `execute` before risky, financial, or batch (`for_each`) mutations if the user wants a preview/impact report — GET calls still run to resolve `for_each`/`when`, while writes are simulated with `affected_ids` and `total_amount_minor`.\n"
     "   - `steps`: list of `{\"id\": \"p\", \"tool\": \"...\", \"arguments\": {...}}`, `return`: list of step IDs.\n"
     "   - Put request body fields inside `arguments.body` when the tool's `input_schema` has a `body` property.\n"
     "   - Chain steps with `{\"$ref\": \"step.field\"}` (e.g. `\"receipt_id\": {\"$ref\": \"p.receipt_id\"}`).\n"

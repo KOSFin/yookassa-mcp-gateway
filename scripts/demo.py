@@ -316,7 +316,94 @@ async def run_demo() -> None:
             )
             assert metrics["totals"]["llm_roundtrips_saved"] >= 1
 
-    print("\nВсе 8 сценариев демонстрации выполнены успешно.")
+            # 9. Dry-run impact analysis, multi-agent roles/scopes, starter pack & YooKassa webhooks
+            _banner("9. Режим Dry-Run, роли агентов, бизнес-пак и вебхуки ЮKassa")
+            # Сбросим состояние mock API, чтобы продемонстрировать чистый dry-run и вебхук для demo-3
+            (await http.post(f"{api_url}/_demo/reset")).raise_for_status()
+
+            dry_report = (
+                await mcp.call_tool(
+                    "execute",
+                    {
+                        "dry_run": True,
+                        "plan": {
+                            "steps": [
+                                {"id": "paid", "tool": "list_payments", "arguments": {"status": "succeeded"}},
+                                {
+                                    "id": "refunds",
+                                    "tool": "create_refund",
+                                    "for_each": {"$ref": "paid"},
+                                    "arguments": {
+                                        "body": {"payment_id": {"$item": "id"}, "reason": "Демо dry-run"}
+                                    },
+                                },
+                            ],
+                            "return": ["paid", "refunds"],
+                        },
+                    },
+                )
+            ).structured_content
+            print("Сводка Dry-Run:", json.dumps(dry_report["summary"], ensure_ascii=False))
+            assert dry_report["dry_run"] is True
+            assert dry_report["summary"]["read_calls_executed"] == 1
+            assert dry_report["summary"]["mutations_planned"] == 2
+            assert dry_report["summary"]["affected_ids"] == ["demo-1", "demo-2"]
+            assert dry_report["summary"]["would_require_approval"] is True
+            assert (await http.get(f"{api_url}/refunds")).json() == []
+
+            # Выпуск токена для агента с ролью analyst (только чтение)
+            analyst_created = (
+                await http.post(
+                    f"{gw_url}/agents",
+                    json={"name": "bi-analyst", "role": "analyst"},
+                )
+            ).raise_for_status().json()
+            analyst_token = analyst_created["token"]
+            async with Client(f"{gw_url}/mcp", auth=analyst_token) as analyst_mcp:
+                analyst_tools = (await analyst_mcp.call_tool("search", {})).structured_content["result"]
+                print(
+                    "Инструменты роли analyst:",
+                    [t["name"] for t in analyst_tools],
+                )
+                assert all(t["method"] in {"GET", "ACTION"} for t in analyst_tools)
+
+            # Установка готового стартового пакета в 1 клик + авто-запуск по вебхуку ЮKassa
+            pack_res = (
+                await http.post(f"{gw_url}/packs/shop_starter/install")
+            ).raise_for_status().json()
+            print("Установлен пакет shop_starter:", pack_res["installed"])
+            assert "capture_if_pending" in pack_res["installed"]
+
+            # Отключим HITL для демонстрации автоматического срабатывания вебхука capture_if_pending
+            (await http.post(f"{gw_url}/policy", json={"enabled": False, "amount_threshold": 10000})).raise_for_status()
+            (
+                await http.post(
+                    f"{gw_url}/webhooks/rules",
+                    json={
+                        "event": "payment.waiting_for_capture",
+                        "action_name": "capture_if_pending",
+                        "argument_mapping": {"payment_id": "object.id"},
+                        "dry_run": False,
+                    },
+                )
+            ).raise_for_status()
+            wh_res = (
+                await http.post(
+                    f"{gw_url}/webhooks/yookassa",
+                    json={
+                        "type": "notification",
+                        "event": "payment.waiting_for_capture",
+                        "object": {"id": "demo-3", "status": "waiting_for_capture"},
+                    },
+                )
+            ).raise_for_status().json()
+            print("Обработка вебхука payment.waiting_for_capture:", json.dumps(wh_res, ensure_ascii=False))
+            assert wh_res["matched_rules"] == 1
+            assert wh_res["executions"][0]["status"] == "ok"
+            p3_after = (await http.get(f"{api_url}/payments/demo-3")).raise_for_status().json()
+            assert p3_after["status"] == "succeeded"
+
+    print("\nВсе 9 сценариев демонстрации выполнены успешно.")
 
 
 if __name__ == "__main__":

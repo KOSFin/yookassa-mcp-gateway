@@ -87,18 +87,27 @@ sequenceDiagram
 
 Подробности и ограничения см. в разделе «Безопасность».
 
-### Процессор планов — [gateway/executor.py](../gateway/executor.py)
-`Plan` и `execute_plan(plan, registry)` реализуют декларативный формат оркестрации нескольких REST-операций за один вызов `execute`:
+### Процессор планов и режим Dry-Run — [gateway/executor.py](../gateway/executor.py)
+`Plan`, `execute_plan(plan, registry)` и `dry_run_plan(plan, registry)` реализуют декларативную оркестрацию REST-операций:
 - предварительная проверка существования всех инструментов и графа зависимостей до первого сетевого запроса;
-- подстановка значений `$ref` (с опциональным `default`), строковых шаблонов `$template`, циклов `for_each` с `$item`, условий `when` (`eq`, `neq`, `in`, `exists`) и политики ошибок `on_error` (`stop` / `continue`).
+- подстановка значений `$ref` (с опциональным `default`), строковых шаблонов `$template`, циклов `for_each` с `$item`, условий `when` (`eq`, `neq`, `in`, `exists`) и политики ошибок `on_error` (`stop` / `continue`);
+- **`dry_run_plan`**: выполняет только безопасные `GET`-шаги (чтобы развернуть `for_each` и оценить условия `when`), симулирует ответы отложенных `GET`-шагов, зависящих от мутаций (`simulated_dependent_read`), блокирует запись и формирует полную сводку последствий `summary` (`affected_ids`, `affected_tools`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`, `planned_mutations` с `depends_on` и `step_trace`).
 
 Подробнее — в [docs/PLAN_DSL.md](PLAN_DSL.md).
 
+### Мультиагентные роли, пакеты и вебхуки — [gateway/scopes.py](../gateway/scopes.py), [gateway/packs.py](../gateway/packs.py), [gateway/webhooks.py](../gateway/webhooks.py)
+- **`scopes.py`**: определяет роли `analyst` (только `GET`), `support` (`GET`, создание платежей/чеков, возвраты и подтверждения до 50 000 коп. под контролем HITL; блокирует теги `Payouts`, `Webhooks`, `Settings`, `POS links`, `Personal data`) и `admin` (полный доступ + `save_action`). `AgentRegistry` хранит токены в памяти (`_by_token`), включает `strict_auth=true` при непустом `AGENT_TOKENS`, выдаёт новые ключи через `POST /agents` и отдаёт только маскированный `token_preview` в ответах `/agents`.
+- **`packs.py`**: встроенные наборы бизнес-сценариев (`shop_starter`, `yookassa_pro`), которые фильтруются по доступным в текущем каталоге инструментам и устанавливаются в 1 клик (`POST /packs/{id}/install`).
+- **`webhooks.py`**: сохраняет правила подписки в `_webhook_rules.json` (файл пропускается при загрузке `CustomAction`) и при `POST /webhooks/yookassa` извлекает параметры через dot-path (например, `object.id`), после чего прогоняет целевое действие через `ApprovalPolicy`, `dry_run_plan` или `execute_plan`.
+
 ### MCP-сервер, дашборд и скачиваемый Skill — [gateway/main.py](../gateway/main.py), [gateway/ui/index.html](../gateway/ui/index.html), [gateway/config.py](../gateway/config.py)
 Оборачивает компоненты в `FastMCP` со Streamable HTTP (`/mcp`), регистрирует 3 метаинструмента (`search`, `execute`, `save_action`), MCP-ресурс `gateway://skill` и предоставляет HTTP-маршруты:
-- `GET /ui` (и редирект с `/`) — одностраничный веб-дашборд визуализации OpenAPI ↔ MCP, песочницы, HITL и метрик;
-- `GET /metrics` и `GET /mapping` — JSON API для телеметрии токенов и карты сопоставления;
+- `GET /ui` (и редирект с `/`) — 7-вкладочный дашборд: маппинг OpenAPI ↔ MCP, песочница + Dry-Run карточка последствий, витрина бизнес-паков, HITL-очередь, мастер подключения и ролей, симулятор/правила вебхуков ЮKassa и журнал запросов с ролями;
+- `GET /metrics` и `GET /mapping` — JSON API для телеметрии токенов (в т.ч. по агентам) и карты сопоставления;
 - `GET /approvals`, `POST /approvals/{id}/approve|reject`, `GET/POST /policy` — управление HITL;
+- `GET /packs`, `POST /packs/{id}/install` — витрина и установка бизнес-паков;
+- `GET /roles`, `GET/POST/DELETE /agents` — роли доступа и выпуск API-ключей агентам;
+- `GET/POST/DELETE /webhooks/rules`, `GET /webhooks/log`, `POST /webhooks/yookassa` — правила, лог и обработчик вебхуков;
 - `GET /skill` — отдаёт [skills/yookassa-mcp-gateway/SKILL.md](../skills/yookassa-mcp-gateway/SKILL.md);
 - `GET /health`, `GET /catalog`, `GET /actions`, `DELETE /actions/{name}`, `POST /reload`.
 

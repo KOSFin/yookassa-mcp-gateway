@@ -9,7 +9,10 @@
 3. **`save_action(...)` (Кастомные действия продавца)** — ИИ может сохранить новый переиспользуемый сценарий с входными параметрами (`$input`) прямо на сервере (`custom_actions/*.json`). Действие попадает в общий пул каталога (`source: "custom"`, тег `Custom`), переживает перезапуски и обновления OpenAPI, и **любой другой агент**, подключённый к аккаунту продавца, сразу находит его через `search(...)` и запускает через `execute(...)`.
 
 В комплекте также идут:
-- **Веб-дашборд и визуализатор OpenAPI ↔ MCP** (`GET /ui`) — живое сопоставление эндпоинтов OpenAPI, инструментов официального MCP ЮKassa и кастомных действий, счётчик экономии токенов, песочница `search`/`execute`, очередь подтверждений HITL и журнал запросов.
+- **Веб-дашборд и визуализатор OpenAPI ↔ MCP** (`GET /ui`) — живое сопоставление эндпоинтов OpenAPI, инструментов официального MCP ЮKassa и кастомных действий, счётчик экономии токенов, песочница с режимом **Репетиции (`dry_run`)**, витрина готовых бизнес-паков, мастер подключения агентов с выдачей ключей, симулятор вебхуков ЮKassa, очередь подтверждений HITL и журнал запросов с ролями.
+- **Режим репетиции (`dry_run: true` в `execute`)** — выполняет безопасные `GET`-шаги (чтобы развернуть `for_each` и проверить `when`), блокирует все мутации и возвращает полную сводку последствий (`affected_ids`, `planned_mutations`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`).
+- **Мультиагентные роли и API-ключи (`/roles`, `/agents`)** — разграничение прав между подключёнными агентами (`analyst`, `support`, `admin`): фильтрация каталога `search`, блокировка запрещённых шагов в `execute` и учёт вызовов по агентам в `/metrics` и логах.
+- **Бизнес-паки в 1 клик (`/packs`) и триггеры по вебхукам ЮKassa (`/webhooks/yookassa`)** — мгновенная установка готовых наборов сценариев (`shop_starter`, `yookassa_pro`) и автоматический запуск кастомных действий при событиях вроде `payment.waiting_for_capture` (с поддержкой HITL и `dry_run`).
 - **Прокси официального MCP ЮKassa** (`UPSTREAM_MCP_URL` + `UPSTREAM_MCP_TOKEN`) — объединяет официальный MCP ЮKassa с OpenAPI REST-операциями и кастомными действиями в единый каталог.
 - **Контур подтверждения человеком (Human-in-the-Loop)** — перехват рискованных операций (возвраты, удаления, выплаты, крупные суммы) до явного подтверждения через `/ui` или API.
 - **Готовый скачиваемый Agent Skill** для LLM-клиентов продавца — [skills/yookassa-mcp-gateway/SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) (доступен прямо с сервера через `GET /skill` и MCP-ресурс `gateway://skill`).
@@ -46,7 +49,7 @@ flowchart LR
 make demo
 ```
 
-Скрипт поднимет демонстрационное платёжное API и MCP-шлюз на локальных портах и проверит:
+Скрипт поднимет демонстрационное платёжное API и MCP-шлюз на локальных портах и проверит все **9 сценариев**:
 1. `tools/list` отдаёт только `['search', 'execute', 'save_action']`, тогда как `/catalog` содержит 7 REST-операций.
 2. Поиск операций по тегам, методам и схемам через `search` в песочнице Monty.
 3. Цепочку вызовов `create_payment → get_receipt → create_refund` со ссылками `$ref` и шаблонами `$template`.
@@ -54,6 +57,8 @@ make demo
 5. **Автоматическое расширение MCP при изменении OpenAPI**: после активации новых эндпоинтов в демо API (`list_currencies`, `get_payment_summary`) шлюз сам подхватывает их без `POST /reload`.
 6. Компиляцию полной официальной спецификации ЮKassa ([specs/yookassa.yaml](specs/yookassa.yaml)): **36 из 36 операций**, 0 пропусков (с автогенерацией `Idempotence-Key` и поддержкой `deepObject`).
 7. **Кастомное действие продавца и скачиваемый Skill**: Агент #1 сохраняет `payment_with_receipt` через `save_action`, Агент #2 находит его в общем пуле через `search(tag="Custom")` и запускает через `execute`, а `GET /skill` отдаёт `SKILL.md`.
+8. **Контур HITL и экономия токенов**: блокировка возврата `create_refund`, подтверждение через `/approvals/{id}/approve` и проверка телеметрии `/metrics`.
+9. **Режим Dry-Run, роли агентов, бизнес-пак и вебхуки ЮKassa**: репетиция пакетного возврата (`dry_run=true`) без побочных эффектов, выпуск ключа `analyst` через `/agents` (скрыты мутации), установка пакета `shop_starter` в 1 клик и авто-подтверждение `demo-3` по вебхуку `payment.waiting_for_capture`.
 
 ---
 
@@ -83,6 +88,10 @@ make demo
 - `GET http://127.0.0.1:8000/skill` — скачать готовый [SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) для подключения к агенту продавца (`curl -fsS http://127.0.0.1:8000/skill -o SKILL.md`).
 - `GET http://127.0.0.1:8000/metrics` и `GET http://127.0.0.1:8000/mapping` — живая статистика экономии токенов и детальная карта сопоставления OpenAPI ↔ MCP.
 - `GET http://127.0.0.1:8000/approvals` и `GET/POST http://127.0.0.1:8000/policy` — очередь и политика подтверждений (HITL).
+- `GET http://127.0.0.1:8000/packs` и `POST http://127.0.0.1:8000/packs/{pack_id}/install` — готовые стартовые пакеты действий (`shop_starter`, `yookassa_pro`) в 1 клик.
+- `GET http://127.0.0.1:8000/roles` и `GET/POST/DELETE http://127.0.0.1:8000/agents` — управление ролями (`analyst`, `support`, `admin`) и API-ключами подключённых агентов.
+- `GET/POST/DELETE http://127.0.0.1:8000/webhooks/rules`, `GET /webhooks/log`, `POST /webhooks/yookassa` — правила авто-запуска действий по вебхукам ЮKassa.
+- `POST http://127.0.0.1:8000/api/execute` — выполнение плана из веб-песочницы (поддерживает `dry_run: true`).
 - `GET http://127.0.0.1:8000/health` — состояние шлюза, хэш OpenAPI, счётчики OpenAPI / Official MCP / Custom, интервал опроса.
 - `GET http://127.0.0.1:8000/catalog` — компактный список скомпилированных операций и кастомных действий.
 - `GET http://127.0.0.1:8000/actions` / `DELETE /actions/{name}` — просмотр и удаление сохранённых кастомных действий продавца.
@@ -170,6 +179,7 @@ REST_BASE_URL=http://127.0.0.1:8001 \
 | `UPSTREAM_MCP_PREFIX` | — | Необязательный префикс имён инструментов официального MCP |
 | `REQUIRE_APPROVAL` | `false` | Включить HITL-подтверждение для возвратов, удалений и крупных сумм |
 | `APPROVAL_AMOUNT_THRESHOLD` | `10000` | Порог суммы (в копейках), с которого платёж требует HITL-подтверждения |
+| `AGENT_TOKENS` | — | CSV `name:token=role` (или `token=role`) для статических ключей агентов (`analyst`\|`support`\|`admin`); при непустом значении включает строгую проверку Bearer-токена (`strict_auth=true`) |
 | `REST_BASIC_AUTH_USER` | — | Логин Basic Auth (например, `shopId` ЮKassa) |
 | `REST_BASIC_AUTH_PASSWORD` | — | Пароль Basic Auth (секретный ключ ЮKassa) |
 | `REST_BEARER_TOKEN` | — | Bearer-токен (приоритетнее Basic Auth, если заданы оба) |
@@ -191,8 +201,10 @@ REST_BASE_URL=http://127.0.0.1:8001 \
 - компиляцию всех 36/36 операций `specs/yookassa.yaml`, валидацию JSON Schema, блокировку опасных заголовков и работу с `ETag` (`tests/test_compiler.py`);
 - сериализацию `path` / `query` / `deepObject` / `header`, автогенерацию `Idempotence-Key`, защиту от SSRF/редиректов и инъекцию авторизации (`tests/test_registry.py`);
 - гибридный `search` (regex/фильтры + `include_schemas`, защита от переполнения) и лимиты песочницы Monty (`tests/test_codemode.py`);
-- декларативный процессор планов (`$ref`, `default`, `$template`, `for_each`/`$item`, `when`, `on_error`, лимиты вызовов) (`tests/test_executor.py`);
-- сквозную работу по Streamable HTTP, `/health`, `/catalog`, автоматическое обновление при изменении HTTP OpenAPI и локального YAML-файла, а также агентный цикл (`tests/test_gateway.py`).
+- декларативный процессор планов (`$ref`, `default`, `$template`, `for_each`/`$item`, `when`, `on_error`, лимиты вызовов) (`tests/test_executor.py`) и режим репетиции `dry_run` (`tests/test_dry_run.py`);
+- кастомные действия, HITL-политики, прокси официального MCP и детерминированную телеметрию токенов (`tests/test_actions.py`, `tests/test_policy.py`, `tests/test_upstream.py`, `tests/test_metrics.py`);
+- мультиагентные роли и API-ключи (`tests/test_scopes.py`), стартовые пакеты действий и триггеры по вебхукам (`tests/test_packs_webhooks.py`);
+- сквозную работу по Streamable HTTP, веб-дашборд `/ui`, автоматическое обновление при изменении HTTP OpenAPI и локального YAML-файла, а также агентный цикл (`tests/test_gateway.py`).
 
 ### Результаты живого A/B-теста на локальных моделях (`llama-server`, `Vulkan0`)
 
@@ -224,13 +236,16 @@ yookassa/
     ├── actions.py       # Хранилище (ActionStore) и модель кастомных действий
     ├── upstream.py      # Streamable HTTP мост к официальному MCP ЮKassa
     ├── policy.py        # Политика рисков и очередь подтверждений (HITL)
-    ├── metrics.py       # Детерминированный подсчёт экономии токенов и журнал
+    ├── scopes.py        # Мультиагентные роли (analyst/support/admin) и реестр ключей
+    ├── packs.py         # Стартовые бизнес-пакеты действий (shop_starter, yookassa_pro)
+    ├── webhooks.py      # Правила и обработчик входящих вебхуков ЮKassa
+    ├── metrics.py       # Детерминированный подсчёт экономии токенов (по агентам и всего)
     ├── watcher.py       # CatalogManager и фоновый polling OpenAPI (ETag / SHA-256)
     ├── registry.py      # Единый реестр (Official MCP + OpenAPI + Custom Actions)
     ├── codemode.py      # Гибридный поиск (regex/фильтры + песочница Pydantic Monty)
-    ├── executor.py      # Процессор многошаговых JSON-планов execute(plan)
-    ├── ui/index.html    # Веб-дашборд (маппинг OpenAPI ↔ MCP, песочница, HITL, метрики)
-    └── main.py          # FastMCP + HTTP API (/ui, /metrics, /mapping, /approvals, /skill)
+    ├── executor.py      # Процессор планов execute(plan) и dry_run-анализатор
+    ├── ui/index.html    # Веб-дашборд (маппинг, dry-run, паки, роли, вебхуки, HITL)
+    └── main.py          # FastMCP + HTTP API (/ui, /metrics, /mapping, /packs, /roles, /webhooks)
 ├── skills/
 │   └── yookassa-mcp-gateway/
 │       └── SKILL.md     # Готовый скачиваемый Skill для ИИ-агентов продавца
