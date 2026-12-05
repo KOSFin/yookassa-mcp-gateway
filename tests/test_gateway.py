@@ -669,3 +669,109 @@ def test_custom_actions_persistence_cross_agent_discovery_and_skill_endpoint(tmp
                     assert (await call(client2, "search", {"tag": "Custom"}))["result"] == []
 
     asyncio.run(check())
+
+
+def test_dashboard_ui_api_playground_and_dynamic_mock_route():
+    async def check():
+        demo = create_demo_api()
+        async with (
+            serve(demo) as api_url,
+            serve(
+                create_gateway(
+                    api_url + "/openapi.json",
+                    api_url,
+                    poll_interval_secs=0.1,
+                    custom_actions_dir="",
+                )
+            ) as gw_url,
+        ):
+            async with httpx.AsyncClient(follow_redirects=False) as http:
+                root_resp = await http.get(gw_url + "/")
+                assert root_resp.status_code == 307
+                assert root_resp.headers["location"] == "/ui"
+
+                ui_resp = (await http.get(gw_url + "/ui")).raise_for_status()
+                assert "color-scheme" in ui_resp.text
+                assert "OpenAPI ↔ MCP" in ui_resp.text
+
+                # Playground /api/search, /api/execute, /api/actions
+                s_resp = (
+                    await http.post(gw_url + "/api/search", json={"query": "payment|receipt"})
+                ).raise_for_status().json()
+                assert len(s_resp["result"]) >= 4
+
+                e_resp = (
+                    await http.post(
+                        gw_url + "/api/execute",
+                        json={
+                            "plan": {
+                                "steps": [
+                                    {"id": "p", "tool": "get_payment", "arguments": {"payment_id": "demo-1"}},
+                                    {"id": "r", "tool": "get_receipt", "arguments": {"receipt_id": {"$ref": "p.receipt_id"}}},
+                                ],
+                                "return": ["r"],
+                            }
+                        },
+                    )
+                ).raise_for_status().json()
+                assert e_resp["r"]["id"] == "receipt-1"
+
+                a_resp = (
+                    await http.post(
+                        gw_url + "/api/actions",
+                        json={
+                            "name": "ui_receipt_check",
+                            "description": "Created via /api/actions",
+                            "tags": ["UI"],
+                            "input_schema": {
+                                "type": "object",
+                                "properties": {"payment_id": {"type": "string"}},
+                                "required": ["payment_id"],
+                            },
+                            "plan": {
+                                "steps": [{"id": "p", "tool": "get_payment", "arguments": {"payment_id": {"$input": "payment_id"}}}],
+                                "return": ["p"],
+                            },
+                        },
+                    )
+                ).raise_for_status().json()
+                assert a_resp["saved"] is True
+
+                # Add dynamic route on mock_api -> wait for auto-polling -> check is_new in /mapping
+                (
+                    await http.post(
+                        api_url + "/_demo/add-custom-route",
+                        json={
+                            "path": "/promo/check",
+                            "operation_id": "check_promo",
+                            "summary": "Check promo code",
+                            "tag": "Promo",
+                            "sample_response": {"discount_pct": 15},
+                        },
+                    )
+                ).raise_for_status()
+
+                async with asyncio.timeout(3):
+                    while True:
+                        mapping = (await http.get(gw_url + "/mapping")).raise_for_status().json()
+                        match = [item for item in mapping["items"] if item["name"] == "check_promo"]
+                        if match:
+                            assert match[0]["is_new"] is True
+                            assert match[0]["method"] == "GET"
+                            assert match[0]["path"] == "/promo/check"
+                            break
+                        await asyncio.sleep(0.05)
+
+                promo_exec = (
+                    await http.post(
+                        gw_url + "/api/execute",
+                        json={"steps": [{"id": "pr", "tool": "check_promo", "arguments": {}}], "return": ["pr"]},
+                    )
+                ).raise_for_status().json()
+                assert promo_exec["pr"]["discount_pct"] == 15
+
+                metrics = (await http.get(gw_url + "/metrics")).raise_for_status().json()
+                assert metrics["totals"]["execute_calls"] == 2
+                assert metrics["totals"]["save_action_calls"] == 1
+
+    asyncio.run(check())

@@ -13,10 +13,10 @@ import yaml
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from jsonschema.exceptions import SchemaError
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 from pydantic_monty import AsyncMonty
 from starlette.requests import Request
-from starlette.responses import JSONResponse, PlainTextResponse
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
 from gateway.actions import ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
@@ -30,6 +30,7 @@ from gateway.watcher import CatalogManager
 
 LOGGER = logging.getLogger(__name__)
 SKILL_PATH = Path(__file__).resolve().parents[1] / "skills" / "yookassa-mcp-gateway" / "SKILL.md"
+UI_PATH = Path(__file__).resolve().parent / "ui" / "index.html"
 
 
 def _read_skill_markdown() -> str:
@@ -379,6 +380,65 @@ def create_gateway(
     def merchant_skill_resource() -> str:
         """Downloadable Agent Skill guide for working with this gateway."""
         return _read_skill_markdown()
+
+    @mcp.custom_route("/", methods=["GET"])
+    async def index(_: Request) -> RedirectResponse:
+        return RedirectResponse(url="/ui", status_code=307)
+
+    @mcp.custom_route("/ui", methods=["GET"])
+    async def ui(_: Request) -> HTMLResponse:
+        return HTMLResponse(UI_PATH.read_text(encoding="utf-8"))
+
+    @mcp.custom_route("/api/search", methods=["POST"])
+    async def api_search(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected JSON object")
+            res = await _run_search(
+                query=body.get("query"),
+                names=body.get("names"),
+                tag=body.get("tag"),
+                method=body.get("method"),
+                include_schemas=bool(body.get("include_schemas", False)),
+                code=body.get("code"),
+            )
+            return JSONResponse(res)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+
+    @mcp.custom_route("/api/execute", methods=["POST"])
+    async def api_execute(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected JSON object")
+            raw_plan = body["plan"] if "plan" in body else body
+            plan_obj = Plan.model_validate(raw_plan)
+            approval_id = body.get("approval_id")
+            if approval_id is not None and not isinstance(approval_id, str):
+                raise ValueError("approval_id must be a string")
+            res = await _run_execute(plan_obj, approval_id=approval_id)
+            return JSONResponse(res)
+        except (ValidationError, ValueError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+
+    @mcp.custom_route("/api/actions", methods=["POST"])
+    async def api_save_action(request: Request) -> JSONResponse:
+        try:
+            body = await request.json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected JSON object")
+            res = await _run_save_action(
+                name=str(body.get("name", "")),
+                description=str(body.get("description", "")),
+                input_schema=dict(body.get("input_schema") or {}),
+                plan=dict(body.get("plan") or {}),
+                tags=body.get("tags"),
+            )
+            return JSONResponse(res)
+        except (TypeError, ValueError) as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
 
     @mcp.custom_route("/skill", methods=["GET"])
     async def skill(_: Request) -> PlainTextResponse:

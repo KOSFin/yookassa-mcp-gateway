@@ -1,0 +1,1452 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Программируемый MCP-шлюз ЮKassa — Панель управления</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg-light: #f4f6fb;
+      --bg-dark: #0d1117;
+      --surface-light: #ffffff;
+      --surface-dark: #161b22;
+      --surface-alt-light: #f0f3f9;
+      --surface-alt-dark: #1d2430;
+      --text-light: #111827;
+      --text-dark: #e6edf3;
+      --muted-light: #526074;
+      --muted-dark: #8b949e;
+      --border-light: #d7dee9;
+      --border-dark: #30363d;
+      --accent-light: #0057ff;
+      --accent-dark: #58a6ff;
+      --accent-text-light: #ffffff;
+      --accent-text-dark: #0a101a;
+      --ok-light: #0f7b3e;
+      --ok-dark: #3fb950;
+      --ok-bg-light: #e8f8ee;
+      --ok-bg-dark: #132d1f;
+      --warn-light: #9a5b00;
+      --warn-dark: #d29922;
+      --warn-bg-light: #fff6e0;
+      --warn-bg-dark: #2e220b;
+      --err-light: #c92a2a;
+      --err-dark: #f85149;
+      --err-bg-light: #fdecec;
+      --err-bg-dark: #331618;
+      --badge-mcp-light: #5e35b1;
+      --badge-mcp-dark: #b39ddb;
+      --badge-mcp-bg-light: #f1ebfc;
+      --badge-mcp-bg-dark: #281f3d;
+      --badge-custom-light: #0969da;
+      --badge-custom-dark: #79c0ff;
+      --badge-custom-bg-light: #e7f2ff;
+      --badge-custom-bg-dark: #162b44;
+
+      --bg: var(--bg-light);
+      --surface: var(--surface-light);
+      --surface-alt: var(--surface-alt-light);
+      --text: var(--text-light);
+      --muted: var(--muted-light);
+      --border: var(--border-light);
+      --accent: var(--accent-light);
+      --accent-text: var(--accent-text-light);
+      --ok: var(--ok-light);
+      --ok-bg: var(--ok-bg-light);
+      --warn: var(--warn-light);
+      --warn-bg: var(--warn-bg-light);
+      --err: var(--err-light);
+      --err-bg: var(--err-bg-light);
+      --badge-mcp: var(--badge-mcp-light);
+      --badge-mcp-bg: var(--badge-mcp-bg-light);
+      --badge-custom: var(--badge-custom-light);
+      --badge-custom-bg: var(--badge-custom-bg-light);
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--bg-dark);
+        --surface: var(--surface-dark);
+        --surface-alt: var(--surface-alt-dark);
+        --text: var(--text-dark);
+        --muted: var(--muted-dark);
+        --border: var(--border-dark);
+        --accent: var(--accent-dark);
+        --accent-text: var(--accent-text-dark);
+        --ok: var(--ok-dark);
+        --ok-bg: var(--ok-bg-dark);
+        --warn: var(--warn-dark);
+        --warn-bg: var(--warn-bg-dark);
+        --err: var(--err-dark);
+        --err-bg: var(--err-bg-dark);
+        --badge-mcp: var(--badge-mcp-dark);
+        --badge-mcp-bg: var(--badge-mcp-bg-dark);
+        --badge-custom: var(--badge-custom-dark);
+        --badge-custom-bg: var(--badge-custom-bg-dark);
+      }
+    }
+
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --surface: light-dark(var(--surface-light), var(--surface-dark));
+        --surface-alt: light-dark(var(--surface-alt-light), var(--surface-alt-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --accent: light-dark(var(--accent-light), var(--accent-dark));
+        --accent-text: light-dark(var(--accent-text-light), var(--accent-text-dark));
+        --ok: light-dark(var(--ok-light), var(--ok-dark));
+        --ok-bg: light-dark(var(--ok-bg-light), var(--ok-bg-dark));
+        --warn: light-dark(var(--warn-light), var(--warn-dark));
+        --warn-bg: light-dark(var(--warn-bg-light), var(--warn-bg-dark));
+        --err: light-dark(var(--err-light), var(--err-dark));
+        --err-bg: light-dark(var(--err-bg-light), var(--err-bg-dark));
+        --badge-mcp: light-dark(var(--badge-mcp-light), var(--badge-mcp-dark));
+        --badge-mcp-bg: light-dark(var(--badge-mcp-bg-light), var(--badge-mcp-bg-dark));
+        --badge-custom: light-dark(var(--badge-custom-light), var(--badge-custom-dark));
+        --badge-custom-bg: light-dark(var(--badge-custom-bg-light), var(--badge-custom-bg-dark));
+        accent-color: var(--accent);
+      }
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .container {
+      max-inline-size: 1320px;
+      margin-inline: auto;
+      padding: 1.25rem;
+    }
+
+    header.topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+      padding: 1rem 1.25rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      margin-block-end: 1rem;
+    }
+
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+
+    .brand .subtitle {
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    button, .btn-link {
+      font: inherit;
+      font-size: 0.875rem;
+      font-weight: 500;
+      padding: 0.48rem 0.85rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    button:hover, .btn-link:hover {
+      border-color: var(--accent);
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: var(--accent-text);
+      border-color: var(--accent);
+    }
+
+    button.danger {
+      background: var(--err-bg);
+      color: var(--err);
+      border-color: var(--err);
+    }
+
+    button.small {
+      padding: 0.28rem 0.58rem;
+      font-size: 0.8rem;
+    }
+
+    .switch-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.85rem;
+      padding: 0.35rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface-alt);
+      cursor: pointer;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.14rem 0.5rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      border: 1px solid transparent;
+      white-space: nowrap;
+    }
+
+    .badge.ok { background: var(--ok-bg); color: var(--ok); }
+    .badge.warn { background: var(--warn-bg); color: var(--warn); }
+    .badge.err { background: var(--err-bg); color: var(--err); }
+    .badge.mcp { background: var(--badge-mcp-bg); color: var(--badge-mcp); }
+    .badge.custom { background: var(--badge-custom-bg); color: var(--badge-custom); }
+    .badge.openapi { background: var(--surface-alt); color: var(--text); border-color: var(--border); }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 0.9rem;
+      margin-block-end: 1rem;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.1rem;
+    }
+
+    .kpi-title {
+      font-size: 0.8rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      margin-block-end: 0.35rem;
+    }
+
+    .kpi-value {
+      font-size: 1.65rem;
+      font-weight: 700;
+      line-height: 1.15;
+      margin-block-end: 0.4rem;
+    }
+
+    .kpi-sub {
+      font-size: 0.82rem;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      align-items: center;
+    }
+
+    .meter-track {
+      block-size: 8px;
+      background: var(--surface-alt);
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin-block: 0.45rem;
+    }
+
+    .meter-fill {
+      block-size: 100%;
+      background: var(--ok);
+      inline-size: 0%;
+      transition: inline-size 0.25s ease;
+    }
+
+    .tablist {
+      display: flex;
+      overflow-x: auto;
+      border-block-end: 1px solid var(--border);
+      gap: 0.25rem;
+      margin-block-end: 1rem;
+      background: var(--surface);
+      padding-inline: 0.75rem;
+      border-radius: 12px 12px 0 0;
+      border: 1px solid var(--border);
+    }
+
+    [role="tab"] {
+      position: relative;
+      flex: none;
+      border: none;
+      background: transparent;
+      border-radius: 0;
+      padding: 0.85rem 1rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    [role="tab"][aria-selected="true"] {
+      color: var(--accent);
+    }
+
+    [role="tab"][aria-selected="true"]::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 0;
+      border-block-end: 3px solid var(--accent);
+    }
+
+    .panel-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.15rem;
+    }
+
+    .filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      align-items: center;
+      margin-block-end: 0.9rem;
+    }
+
+    input[type="text"], input[type="search"], input[type="number"], select, textarea {
+      font: inherit;
+      font-size: 0.875rem;
+      padding: 0.45rem 0.65rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+    }
+
+    textarea.code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.82rem;
+      inline-size: 100%;
+      resize: vertical;
+    }
+
+    .mapping-list {
+      display: flex;
+      flex-direction: column;
+      gap: 0.6rem;
+    }
+
+    .mapping-row {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 0.8rem;
+      align-items: center;
+      padding: 0.75rem 0.9rem;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    .mapping-row:hover {
+      border-color: var(--accent);
+    }
+
+    @media (max-width: 820px) {
+      .mapping-row {
+        grid-template-columns: 1fr;
+      }
+      .mapping-arrow {
+        display: none;
+      }
+    }
+
+    .mapping-arrow {
+      font-weight: 700;
+      color: var(--accent);
+      font-size: 1rem;
+      padding-inline: 0.25rem;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.83rem;
+    }
+
+    .split-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 1rem;
+    }
+
+    pre.json-view {
+      margin: 0;
+      padding: 0.8rem;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: auto;
+      max-block-size: 360px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 0.8rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(520px, 72vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+
+    table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      font-size: 0.85rem;
+    }
+
+    thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 1;
+      background: var(--surface-alt);
+    }
+
+    th, td {
+      padding: 0.6rem 0.75rem;
+      text-align: start;
+      border-block-end: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    @container (width < 600px) {
+      table, thead, tbody, tr, th, td {
+        display: block;
+      }
+      thead {
+        display: none;
+      }
+      tr {
+        margin-block-end: 0.85rem;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: var(--surface);
+      }
+      td::before {
+        content: attr(data-label) ": ";
+        font-weight: 600;
+        color: var(--muted);
+      }
+    }
+
+    .diff-banner {
+      padding: 0.65rem 0.9rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      margin-block-end: 0.9rem;
+      font-size: 0.85rem;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    dialog {
+      max-inline-size: min(920px, 94vw);
+      inline-size: 100%;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      color: var(--text);
+      padding: 1.2rem;
+    }
+
+    dialog.compact {
+      max-inline-size: 460px;
+    }
+
+    dialog:modal {
+      overscroll-behavior: contain;
+    }
+
+    dialog::backdrop {
+      background: rgb(0 0 0 / 0.55);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    .dialog-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.75rem;
+      margin-block-end: 0.85rem;
+    }
+
+    .dialog-header h2 {
+      margin: 0;
+      font-size: 1.08rem;
+    }
+
+    .dialog-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 0.6rem;
+      margin-block-start: 1rem;
+    }
+
+    .muted { color: var(--muted); font-size: 0.83rem; }
+    .row-gap { display: flex; flex-direction: column; gap: 0.65rem; }
+    .btn-group { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+    .status-toast {
+      position: fixed;
+      inset-block-end: 1rem;
+      inset-inline-end: 1rem;
+      padding: 0.65rem 0.95rem;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: 0 8px 24px rgb(0 0 0 / 0.22);
+      font-size: 0.85rem;
+      z-index: 20;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <h1>
+          Программируемый MCP-шлюз ЮKassa
+          <span id="status-pill" class="badge ok">Загрузка...</span>
+        </h1>
+        <div id="source-line" class="subtitle mono">OpenAPI: — | REST: —</div>
+      </div>
+      <div class="toolbar">
+        <label class="switch-label" title="Требовать подтверждение человеком для возвратов, удалений и крупных сумм">
+          <input type="checkbox" id="hitl-toggle">
+          <span>Подтверждение (HITL)</span>
+        </label>
+        <label class="switch-label">
+          <input type="checkbox" id="autorefresh-toggle" checked>
+          <span>Автообновление 2с</span>
+        </label>
+        <button type="button" id="btn-reload" class="primary">Обновить OpenAPI</button>
+        <a class="btn-link" href="/skill" download="SKILL.md">Скачать SKILL.md</a>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="Ключевые метрики">
+      <article class="card">
+        <div class="kpi-title">Инструменты в каталоге</div>
+        <div id="kpi-tools" class="kpi-value">0</div>
+        <div id="kpi-tools-sub" class="kpi-sub">Наружу в MCP: 3 (search, execute, save_action)</div>
+      </article>
+      <article class="card">
+        <div class="kpi-title">Экономия на 1 раунд LLM</div>
+        <div id="kpi-per-round" class="kpi-value">—</div>
+        <div class="meter-track"><div id="kpi-meter" class="meter-fill"></div></div>
+        <div id="kpi-per-round-sub" class="kpi-sub">Наивный tools/list vs шлюз</div>
+      </article>
+      <article class="card">
+        <div class="kpi-title">Сэкономлено за сессию</div>
+        <div id="kpi-session-saved" class="kpi-value">0 ток.</div>
+        <div id="kpi-session-sub" class="kpi-sub">Раундов: 0 | REST: 0</div>
+      </article>
+      <article class="card">
+        <div class="kpi-title">Подтверждения (HITL) и OpenAPI</div>
+        <div id="kpi-hitl" class="kpi-value">0 ожидают</div>
+        <div id="kpi-hitl-sub" class="kpi-sub">Обновлений: 0</div>
+      </article>
+    </section>
+
+    <div class="tablist" role="tablist" aria-label="Разделы панели">
+      <button type="button" role="tab" id="tab-mapping" aria-selected="true">OpenAPI ↔ MCP маппинг</button>
+      <button type="button" role="tab" id="tab-playground" aria-selected="false">Песочница Search &amp; Execute</button>
+      <button type="button" role="tab" id="tab-actions" aria-selected="false">Кастомные действия</button>
+      <button type="button" role="tab" id="tab-approvals" aria-selected="false">Подтверждения (HITL)</button>
+      <button type="button" role="tab" id="tab-logs" aria-selected="false">Журнал запросов</button>
+    </div>
+
+    <!-- TAB 1: MAPPING -->
+    <div role="tabpanel" id="panel-mapping" aria-labelledby="tab-mapping">
+      <div class="panel-box">
+        <div id="diff-banner" class="diff-banner">
+          <span id="diff-text">Загрузка данных сопоставления OpenAPI ↔ MCP...</span>
+          <span class="muted">Нажмите на любую строку, чтобы сравнить исходный OpenAPI и скомпилированную MCP-схему.</span>
+        </div>
+        <div class="filter-row">
+          <input type="search" id="map-filter-text" placeholder="Фильтр по имени, пути, тегу..." style="min-inline-size: 260px;">
+          <div class="btn-group" id="map-source-filters">
+            <button type="button" class="small primary" data-source="all">Все</button>
+            <button type="button" class="small" data-source="openapi">OpenAPI</button>
+            <button type="button" class="small" data-source="upstream_mcp">Official MCP</button>
+            <button type="button" class="small" data-source="custom">Custom</button>
+          </div>
+        </div>
+        <div id="mapping-list" class="mapping-list"></div>
+      </div>
+    </div>
+
+    <!-- TAB 2: PLAYGROUND -->
+    <div role="tabpanel" id="panel-playground" aria-labelledby="tab-playground" hidden>
+      <div class="panel-box">
+        <div class="split-grid">
+          <section class="row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">1. Поиск инструментов (search)</h2>
+            <div class="btn-group">
+              <button type="button" class="small" id="preset-search-regex">Regex: payment|receipt</button>
+              <button type="button" class="small" id="preset-search-custom">Тег: Custom</button>
+              <button type="button" class="small" id="preset-search-code">Code Mode (Python)</button>
+            </div>
+            <div class="filter-row" style="margin-block-end:0;">
+              <select id="pg-search-mode">
+                <option value="filter">Серверный фильтр / Regex</option>
+                <option value="code">Code Mode (Python Monty)</option>
+              </select>
+              <label class="switch-label"><input type="checkbox" id="pg-search-schemas"><span>include_schemas</span></label>
+            </div>
+            <input type="text" id="pg-search-query" placeholder="query (например: payment|receipt)" value="payment|receipt">
+            <div class="filter-row" style="margin-block-end:0;">
+              <input type="text" id="pg-search-tag" placeholder="tag (например: Payments)" style="flex:1;">
+              <input type="text" id="pg-search-method" placeholder="method (GET/POST)" style="flex:1;">
+            </div>
+            <textarea id="pg-search-code" class="code" rows="4" hidden>[{'name': t['name'], 'method': t['method'], 'required_args': t['required_args']} for t in tools]</textarea>
+            <div>
+              <button type="button" class="primary" id="btn-run-search">Выполнить search</button>
+              <span id="pg-search-meta" class="muted" style="margin-inline-start:0.6rem;"></span>
+            </div>
+            <pre id="pg-search-out" class="json-view">Нажмите «Выполнить search», чтобы увидеть ответ и размер в токенах.</pre>
+          </section>
+
+          <section class="row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">2. Выполнение цепочки (execute)</h2>
+            <div class="btn-group">
+              <button type="button" class="small" id="preset-exec-chain">Создать платёж → чек</button>
+              <button type="button" class="small" id="preset-exec-foreach">Пакет for_each</button>
+              <button type="button" class="small" id="preset-exec-when">Условие when (demo-3)</button>
+              <button type="button" class="small" id="preset-exec-refund">Рискованный возврат (HITL)</button>
+            </div>
+            <textarea id="pg-exec-plan" class="code" rows="11"></textarea>
+            <div>
+              <button type="button" class="primary" id="btn-run-exec">Выполнить execute</button>
+              <span id="pg-exec-meta" class="muted" style="margin-inline-start:0.6rem;"></span>
+            </div>
+            <pre id="pg-exec-out" class="json-view">Выберите пресет или вставьте JSON-план и нажмите «Выполнить execute».</pre>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: CUSTOM ACTIONS -->
+    <div role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden>
+      <div class="panel-box">
+        <div class="split-grid">
+          <section class="row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Сохранённые действия продавца</h2>
+            <div tabindex="0" role="region" aria-label="Таблица кастомных действий" class="table-wrapper">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Имя</th>
+                    <th>Описание</th>
+                    <th>Теги</th>
+                    <th>Действия</th>
+                  </tr>
+                </thead>
+                <tbody id="actions-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="row-gap">
+            <h2 style="margin:0; font-size:1.05rem;">Создать новое действие (save_action)</h2>
+            <input type="text" id="act-name" placeholder="Имя (латиница, например: payment_with_receipt)" value="payment_with_receipt">
+            <input type="text" id="act-desc" placeholder="Описание для поиска" value="Получить платёж и его фискальный чек по payment_id">
+            <input type="text" id="act-tags" placeholder="Теги через запятую" value="Payments, Receipts">
+            <label class="muted">input_schema (JSON):
+              <textarea id="act-schema" class="code" rows="5"></textarea>
+            </label>
+            <label class="muted">plan (JSON с $input и $ref):
+              <textarea id="act-plan" class="code" rows="8"></textarea>
+            </label>
+            <div>
+              <button type="button" class="primary" id="btn-save-action">Сохранить на сервере</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 4: HITL APPROVALS -->
+    <div role="tabpanel" id="panel-approvals" aria-labelledby="tab-approvals" hidden>
+      <div class="panel-box row-gap">
+        <div class="filter-row" style="justify-content:space-between;">
+          <div class="filter-row" style="margin-block-end:0;">
+            <strong>Политика подтверждений:</strong>
+            <label class="muted">Порог суммы (коп.):
+              <input type="number" id="hitl-threshold" min="0" step="100" style="inline-size:120px;">
+            </label>
+            <button type="button" class="small" id="btn-save-threshold">Применить порог</button>
+          </div>
+          <span class="muted">Опасные шаги (refund/cancel/payout/delete или сумма ≥ порога) останавливаются до подтверждения человеком.</span>
+        </div>
+        <div tabindex="0" role="region" aria-label="Очередь подтверждений HITL" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Статус</th>
+                <th>Причины риска</th>
+                <th>План</th>
+                <th>Управление</th>
+              </tr>
+            </thead>
+            <tbody id="approvals-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 5: REQUEST LOGS -->
+    <div role="tabpanel" id="panel-logs" aria-labelledby="tab-logs" hidden>
+      <div class="panel-box row-gap">
+        <div id="formula-note" class="muted"></div>
+        <div tabindex="0" role="region" aria-label="Журнал запросов" class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Время</th>
+                <th>Операция</th>
+                <th>Кратко</th>
+                <th>Статус</th>
+                <th>REST</th>
+                <th>Раундов сохр.</th>
+                <th>Ответ (ток.)</th>
+                <th>Сэкономлено</th>
+                <th>Детали</th>
+              </tr>
+            </thead>
+            <tbody id="logs-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: INSPECT MAPPING / EVENT -->
+  <dialog id="inspect-dialog" aria-labelledby="inspect-title">
+    <div class="dialog-header">
+      <h2 id="inspect-title">Инспекция</h2>
+      <button type="button" class="small" id="inspect-close">Закрыть</button>
+    </div>
+    <div id="inspect-meta" class="muted" style="margin-block-end:0.75rem;"></div>
+    <div class="split-grid">
+      <div>
+        <div class="kpi-title" id="inspect-left-title">Исходник (OpenAPI / Конфиг)</div>
+        <pre id="inspect-left" class="json-view"></pre>
+      </div>
+      <div>
+        <div class="kpi-title" id="inspect-right-title">Скомпилированный MCP-инструмент</div>
+        <pre id="inspect-right" class="json-view"></pre>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL: CONFIRM ACTION (HITL / DELETE) -->
+  <dialog id="confirm-dialog" class="compact" aria-labelledby="confirm-title">
+    <h2 id="confirm-title" style="margin-block-start:0;">Подтверждение действия</h2>
+    <p id="confirm-body" class="muted"></p>
+    <pre id="confirm-preview" class="json-view" style="max-block-size:200px;"></pre>
+    <form method="dialog" class="dialog-actions">
+      <button value="cancel" autofocus>Отмена</button>
+      <button value="confirm" id="confirm-ok-btn" class="primary">Подтвердить</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="status-toast" hidden></div>
+
+  <script>
+    const state = {
+      health: null,
+      metrics: null,
+      mapping: null,
+      actions: [],
+      approvals: [],
+      policy: { enabled: false, amount_threshold: 10000 },
+      mapSource: "all",
+      mapText: "",
+      confirmCallback: null,
+    };
+
+    const PRESETS = {
+      chain: {
+        steps: [
+          { id: "p", tool: "create_payment", arguments: { body: { amount: 4200, description: "Заказ из UI" } } },
+          { id: "r", tool: "get_receipt", arguments: { receipt_id: { "$ref": "p.receipt_id" } } },
+        ],
+        return: ["p", "r"],
+      },
+      foreach: {
+        steps: [
+          { id: "succeeded", tool: "list_payments", arguments: { status: "succeeded" } },
+          { id: "receipts", tool: "get_receipt", for_each: { "$ref": "succeeded" }, arguments: { receipt_id: { "$item": "receipt_id" } } },
+        ],
+        return: ["receipts"],
+      },
+      when: {
+        steps: [
+          { id: "p3", tool: "get_payment", arguments: { payment_id: "demo-3" } },
+          { id: "cap", tool: "capture_payment", when: { ref: "p3.status", eq: "pending" }, arguments: { payment_id: { "$ref": "p3.id" } } },
+        ],
+        return: ["p3", "cap"],
+      },
+      refund: {
+        steps: [
+          { id: "ref", tool: "create_refund", arguments: { body: { payment_id: "demo-1", reason: "Проверка HITL" } } },
+        ],
+        return: ["ref"],
+      },
+    };
+
+    function el(tag, attrs = {}, text = "") {
+      const node = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "className") node.className = v;
+        else node.setAttribute(k, v);
+      }
+      if (text !== "") node.textContent = text;
+      return node;
+    }
+
+    function showToast(msg, isError = false) {
+      const toast = document.getElementById("toast");
+      toast.textContent = msg;
+      toast.style.borderColor = isError ? "var(--err)" : "var(--ok)";
+      toast.hidden = false;
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => { toast.hidden = true; }, 3500);
+    }
+
+    async function apiJson(url, options = {}) {
+      const resp = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...options,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        throw new Error(data.error || `HTTP ${resp.status}`);
+      }
+      return data;
+    }
+
+    function sourceBadge(source) {
+      if (source === "upstream_mcp") return el("span", { className: "badge mcp" }, "Official MCP");
+      if (source === "custom") return el("span", { className: "badge custom" }, "Custom");
+      return el("span", { className: "badge openapi" }, "OpenAPI");
+    }
+
+    function openInspect(title, meta, leftTitle, leftObj, rightTitle, rightObj) {
+      const dlg = document.getElementById("inspect-dialog");
+      document.getElementById("inspect-title").textContent = title;
+      document.getElementById("inspect-meta").textContent = meta;
+      document.getElementById("inspect-left-title").textContent = leftTitle;
+      document.getElementById("inspect-left").textContent = JSON.stringify(leftObj, null, 2);
+      document.getElementById("inspect-right-title").textContent = rightTitle;
+      document.getElementById("inspect-right").textContent = JSON.stringify(rightObj, null, 2);
+      dlg.showModal();
+    }
+
+    function openConfirm(title, body, previewObj, okLabel, isDanger, onConfirm) {
+      const dlg = document.getElementById("confirm-dialog");
+      document.getElementById("confirm-title").textContent = title;
+      document.getElementById("confirm-body").textContent = body;
+      document.getElementById("confirm-preview").textContent = JSON.stringify(previewObj, null, 2);
+      const okBtn = document.getElementById("confirm-ok-btn");
+      okBtn.textContent = okLabel;
+      okBtn.className = isDanger ? "danger" : "primary";
+      state.confirmCallback = onConfirm;
+      dlg.showModal();
+    }
+
+    function renderHeaderAndKpis() {
+      const h = state.health;
+      const m = state.metrics;
+      if (!h || !m) return;
+
+      const pill = document.getElementById("status-pill");
+      pill.textContent = h.last_error ? "Ошибка опроса OpenAPI" : "Работает";
+      pill.className = h.last_error ? "badge warn" : "badge ok";
+      document.getElementById("source-line").textContent =
+        `OpenAPI: ${h.source} | REST: ${h.base_url}` +
+        (h.upstream_mcp_url ? ` | Official MCP: ${h.upstream_mcp_url}` : "");
+
+      document.getElementById("hitl-toggle").checked = Boolean(state.policy.enabled);
+      const thrInput = document.getElementById("hitl-threshold");
+      if (document.activeElement !== thrInput) {
+        thrInput.value = String(state.policy.amount_threshold ?? 10000);
+      }
+
+      document.getElementById("kpi-tools").textContent = `${h.tools} → 3 в MCP`;
+      const toolsSub = document.getElementById("kpi-tools-sub");
+      toolsSub.replaceChildren(
+        el("span", { className: "badge openapi" }, `OpenAPI: ${h.openapi_tools}`),
+        el("span", { className: "badge mcp" }, `Official MCP: ${h.upstream_mcp_tools}`),
+        el("span", { className: "badge custom" }, `Custom: ${h.custom_actions}`)
+      );
+
+      const comp = m.comparison;
+      document.getElementById("kpi-per-round").textContent =
+        comp.per_round_saved_tokens > 0
+          ? `-${comp.per_round_saved_pct}% (${comp.per_round_saved_tokens} ток.)`
+          : `${comp.naive_tokens} vs ${comp.gateway_tokens} ток.`;
+      document.getElementById("kpi-meter").style.inlineSize = `${Math.min(100, Math.max(0, comp.per_round_saved_pct))}%`;
+      document.getElementById("kpi-per-round-sub").textContent =
+        `Полный каталог: ${comp.naive_tokens} ток. (${(comp.naive_bytes / 1024).toFixed(1)} КБ) vs Шлюз: ${comp.gateway_tokens} ток.`;
+
+      const t = m.totals;
+      document.getElementById("kpi-session-saved").textContent = `${t.net_tokens_saved} ток.`;
+      document.getElementById("kpi-session-sub").textContent =
+        `Сэкономлено раундов LLM: ${t.llm_roundtrips_saved} | REST-вызовов: ${t.total_rest_calls}`;
+
+      const pending = state.approvals.filter((a) => a.status === "pending").length;
+      document.getElementById("kpi-hitl").textContent = pending > 0 ? `${pending} ожидают!` : "0 ожидают";
+      document.getElementById("kpi-hitl-sub").textContent =
+        `Перезагрузок: ${h.reload_count} | Hash: ${(h.spec_hash || "—").slice(0, 10)}`;
+    }
+
+    function renderMapping() {
+      const data = state.mapping;
+      if (!data) return;
+      const diff = data.last_diff || {};
+      const added = diff.added || [];
+      const removed = diff.removed || [];
+      const diffText = document.getElementById("diff-text");
+      diffText.textContent =
+        `Всего в пуле: ${data.count} | Новых при последнем обновлении: ${added.length}` +
+        (added.length ? ` (${added.join(", ")})` : "") +
+        (removed.length ? ` | Удалено: ${removed.join(", ")}` : "");
+
+      const container = document.getElementById("mapping-list");
+      const needle = state.mapText.trim().toLowerCase();
+      const filtered = data.items.filter((item) => {
+        if (state.mapSource !== "all" && item.source !== state.mapSource) return false;
+        if (!needle) return true;
+        const hay = `${item.name} ${item.method} ${item.path} ${(item.tags || []).join(" ")} ${item.description}`.toLowerCase();
+        return hay.includes(needle);
+      });
+
+      const nodes = filtered.map((item) => {
+        const row = el("div", { className: "mapping-row" });
+
+        const left = el("div", { className: "row-gap", style: "gap:0.25rem;" });
+        const leftTop = el("div", { className: "btn-group" });
+        leftTop.append(sourceBadge(item.source));
+        leftTop.append(el("span", { className: "mono", style: "font-weight:700;" }, `${item.method} ${item.path}`));
+        if (item.is_new) leftTop.append(el("span", { className: "badge ok" }, "NEW"));
+        left.append(leftTop);
+
+        const paramTags = (item.parameters || []).map((p) => {
+          const auto = p.auto_idempotence ? " (auto UUID)" : "";
+          return `${p.location}:${p.name}${auto}`;
+        });
+        if (item.has_body) paramTags.push("body:json");
+        left.append(el("div", { className: "muted" }, paramTags.length ? `Параметры: ${paramTags.join(", ")}` : item.description));
+
+        const arrow = el("div", { className: "mapping-arrow" }, "──►");
+
+        const right = el("div", { className: "row-gap", style: "gap:0.25rem;" });
+        const rightTop = el("div", { className: "btn-group" });
+        rightTop.append(el("span", { className: "mono", style: "font-weight:700;" }, item.name));
+        (item.tags || []).forEach((tag) => rightTop.append(el("span", { className: "badge openapi" }, tag)));
+        right.append(rightTop);
+        const req = (item.required_args || []).length ? item.required_args.join(", ") : "нет";
+        right.append(
+          el("div", { className: "muted" }, `Обязательные: ${req} | Схема: ${item.schema_tokens} ток. (${item.schema_bytes} Б)`)
+        );
+
+        row.append(left, arrow, right);
+        row.addEventListener("click", () => {
+          const leftObj = item.source === "custom"
+            ? { source: item.source, path: item.path, plan: item.plan }
+            : {
+                source: item.source,
+                method: item.method,
+                path: item.path,
+                operationId_explicit: item.operation_id_explicit,
+                parameters: item.parameters,
+                has_body: item.has_body,
+              };
+          const rightObj = {
+            mcp_tool_name: item.name,
+            tags: item.tags,
+            required_args: item.required_args,
+            input_schema: item.input_schema,
+            response_schema: item.response_schema,
+          };
+          openInspect(
+            `${item.name}`,
+            `${item.method} ${item.path} | Источник: ${item.source}`,
+            "Исходник (OpenAPI / Custom / Official MCP)",
+            leftObj,
+            "Скомпилированное описание в пуле шлюза",
+            rightObj
+          );
+        });
+        return row;
+      });
+      container.replaceChildren(...(nodes.length ? nodes : [el("div", { className: "muted" }, "Ничего не найдено по текущему фильтру.")]));
+    }
+
+    function renderActions() {
+      const tbody = document.getElementById("actions-tbody");
+      const rows = state.actions.map((act) => {
+        const tr = el("tr");
+        tr.append(el("td", { "data-label": "Имя", className: "mono" }, act.name));
+        tr.append(el("td", { "data-label": "Описание" }, act.description));
+        const tagsTd = el("td", { "data-label": "Теги" });
+        (act.tags || []).forEach((t) => {
+          tagsTd.append(el("span", { className: "badge custom", style: "margin-inline-end:0.25rem;" }, t));
+        });
+        tr.append(tagsTd);
+
+        const opsTd = el("td", { "data-label": "Действия" });
+        const grp = el("div", { className: "btn-group" });
+        const btnInspect = el("button", { type: "button", className: "small" }, "Схема/План");
+        btnInspect.addEventListener("click", () => {
+          openInspect(act.name, `Создано: ${act.created_at}`, "input_schema", act.input_schema, "plan", act.plan);
+        });
+        const btnRun = el("button", { type: "button", className: "small primary" }, "В песочницу");
+        btnRun.addEventListener("click", () => {
+          const props = (act.input_schema && act.input_schema.properties) || {};
+          const sampleArgs = {};
+          for (const [k, v] of Object.entries(props)) {
+            sampleArgs[k] = k === "payment_id" ? "demo-1" : (v && v.type === "integer" ? 1000 : "value");
+          }
+          document.getElementById("pg-exec-plan").value = JSON.stringify(
+            { steps: [{ id: "step1", tool: act.name, arguments: sampleArgs }], return: ["step1"] },
+            null,
+            2
+          );
+          selectTab("tab-playground");
+        });
+        const btnDel = el("button", { type: "button", className: "small danger" }, "Удалить");
+        btnDel.addEventListener("click", () => {
+          openConfirm(
+            `Удалить действие «${act.name}»?`,
+            "Действие будет удалено из памяти шлюза и с диска.",
+            { name: act.name, description: act.description },
+            "Удалить",
+            true,
+            async () => {
+              await apiJson(`/actions/${encodeURIComponent(act.name)}`, { method: "DELETE" });
+              showToast(`Удалено: ${act.name}`);
+              await refreshAll();
+            }
+          );
+        });
+        grp.append(btnInspect, btnRun, btnDel);
+        opsTd.append(grp);
+        tr.append(opsTd);
+        return tr;
+      });
+      tbody.replaceChildren(...(rows.length ? rows : [el("tr", {}, "")]));
+      if (!rows.length) {
+        const emptyRow = el("tr");
+        const td = el("td", { colspan: "4", className: "muted" }, "Пока нет сохранённых кастомных действий. Создайте справа или через MCP save_action.");
+        emptyRow.append(td);
+        tbody.replaceChildren(emptyRow);
+      }
+    }
+
+    function renderApprovals() {
+      const tbody = document.getElementById("approvals-tbody");
+      const rows = state.approvals.map((item) => {
+        const tr = el("tr");
+        tr.append(el("td", { "data-label": "ID", className: "mono" }, item.id));
+        const stTd = el("td", { "data-label": "Статус" });
+        const cls = item.status === "executed" ? "ok" : item.status === "rejected" ? "err" : "warn";
+        stTd.append(el("span", { className: `badge ${cls}` }, item.status));
+        tr.append(stTd);
+
+        const riskText = (item.risky_steps || []).map((r) => `[${r.step_id}] ${r.reason}`).join("; ");
+        tr.append(el("td", { "data-label": "Причины риска" }, riskText || "—"));
+
+        const planTd = el("td", { "data-label": "План" });
+        const btnView = el("button", { type: "button", className: "small" }, "Посмотреть JSON");
+        btnView.addEventListener("click", () => {
+          openInspect(
+            `Запрос подтверждения ${item.id}`,
+            `Статус: ${item.status} | Hash: ${item.plan_hash.slice(0, 12)}`,
+            "План",
+            item.plan,
+            "Результат / Риски",
+            { risky_steps: item.risky_steps, result: item.result, error: item.error }
+          );
+        });
+        planTd.append(btnView);
+        tr.append(planTd);
+
+        const actTd = el("td", { "data-label": "Управление" });
+        if (item.status === "pending") {
+          const grp = el("div", { className: "btn-group" });
+          const btnApp = el("button", { type: "button", className: "small primary" }, "Одобрить и выполнить");
+          btnApp.addEventListener("click", () => {
+            openConfirm(
+              `Подтвердить и выполнить ${item.id}?`,
+              riskText,
+              item.plan,
+              "Одобрить и выполнить",
+              false,
+              async () => {
+                const res = await apiJson(`/approvals/${encodeURIComponent(item.id)}/approve`, {
+                  method: "POST",
+                  body: JSON.stringify({ execute: true }),
+                });
+                showToast(`Одобрено и выполнено: ${item.id}`);
+                document.getElementById("pg-exec-out").textContent = JSON.stringify(res, null, 2);
+                await refreshAll();
+              }
+            );
+          });
+          const btnRej = el("button", { type: "button", className: "small danger" }, "Отклонить");
+          btnRej.addEventListener("click", async () => {
+            await apiJson(`/approvals/${encodeURIComponent(item.id)}/reject`, { method: "POST" });
+            showToast(`Отклонено: ${item.id}`);
+            await refreshAll();
+          });
+          grp.append(btnApp, btnRej);
+          actTd.append(grp);
+        } else {
+          actTd.append(el("span", { className: "muted" }, item.resolved_at || "Завершено"));
+        }
+        tr.append(actTd);
+        return tr;
+      });
+      if (!rows.length) {
+        const emptyRow = el("tr");
+        emptyRow.append(el("td", { colspan: "5", className: "muted" }, "Очередь подтверждений пуста."));
+        tbody.replaceChildren(emptyRow);
+      } else {
+        tbody.replaceChildren(...rows);
+      }
+    }
+
+    function renderLogs() {
+      const m = state.metrics;
+      if (!m) return;
+      document.getElementById("formula-note").textContent = m.formula_note;
+      const tbody = document.getElementById("logs-tbody");
+      const rows = (m.events || []).map((ev) => {
+        const tr = el("tr");
+        const timeStr = (ev.timestamp || "").split("T")[1]?.slice(0, 8) || ev.timestamp;
+        tr.append(el("td", { "data-label": "Время", className: "mono" }, timeStr));
+        tr.append(el("td", { "data-label": "Операция", className: "mono" }, ev.kind));
+        tr.append(el("td", { "data-label": "Кратко", className: "mono" }, ev.summary));
+
+        const stTd = el("td", { "data-label": "Статус" });
+        const cls = ev.status === "ok" ? "ok" : ev.status === "approval_required" ? "warn" : "err";
+        stTd.append(el("span", { className: `badge ${cls}` }, ev.status));
+        tr.append(stTd);
+
+        tr.append(el("td", { "data-label": "REST" }, String(ev.rest_calls)));
+        tr.append(el("td", { "data-label": "Раундов сохр." }, String(ev.roundtrips_saved)));
+        tr.append(el("td", { "data-label": "Ответ (ток.)" }, `${ev.returned_tokens} (${ev.returned_bytes} Б)`));
+        tr.append(el("td", { "data-label": "Сэкономлено" }, `${ev.saved_tokens} ток.`));
+
+        const detTd = el("td", { "data-label": "Детали" });
+        const btn = el("button", { type: "button", className: "small" }, "Открыть");
+        btn.addEventListener("click", () => {
+          openInspect(
+            `Событие ${ev.id}`,
+            `${ev.kind} | ${ev.duration_ms} мс | статус: ${ev.status}`,
+            "Метаданные события",
+            ev,
+            "Превью ответа",
+            ev.response_preview
+          );
+        });
+        detTd.append(btn);
+        tr.append(detTd);
+        return tr;
+      });
+      if (!rows.length) {
+        const emptyRow = el("tr");
+        emptyRow.append(el("td", { colspan: "9", className: "muted" }, "Запросов пока не было. Запустите search/execute во вкладке «Песочница» или подключите ИИ-агента."));
+        tbody.replaceChildren(emptyRow);
+      } else {
+        tbody.replaceChildren(...rows);
+      }
+    }
+
+    async function refreshAll() {
+      try {
+        const [health, metrics, mapping, actions, approvals, policy] = await Promise.all([
+          apiJson("/health"),
+          apiJson("/metrics"),
+          apiJson("/mapping"),
+          apiJson("/actions"),
+          apiJson("/approvals"),
+          apiJson("/policy"),
+        ]);
+        state.health = health;
+        state.metrics = metrics;
+        state.mapping = mapping;
+        state.actions = actions.actions || [];
+        state.approvals = approvals.approvals || [];
+        state.policy = policy;
+        renderHeaderAndKpis();
+        renderMapping();
+        renderActions();
+        renderApprovals();
+        renderLogs();
+      } catch (err) {
+        showToast(`Ошибка обновления: ${err.message}`, true);
+      }
+    }
+
+    function selectTab(tabId) {
+      const tabs = document.querySelectorAll('[role="tab"]');
+      const panels = document.querySelectorAll('[role="tabpanel"]');
+      tabs.forEach((t) => {
+        const active = t.id === tabId;
+        t.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      panels.forEach((p) => {
+        p.hidden = p.getAttribute("aria-labelledby") !== tabId;
+      });
+    }
+
+    document.querySelectorAll('[role="tab"]').forEach((tab) => {
+      tab.addEventListener("click", () => selectTab(tab.id));
+    });
+
+    document.getElementById("inspect-close").addEventListener("click", () => {
+      document.getElementById("inspect-dialog").close();
+    });
+    const confirmDialog = document.getElementById("confirm-dialog");
+    confirmDialog.addEventListener("close", async () => {
+      const ret = confirmDialog.returnValue;
+      confirmDialog.returnValue = "";
+      const cb = state.confirmCallback;
+      state.confirmCallback = null;
+      if (ret === "confirm" && cb) {
+        try {
+          await cb();
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      }
+    });
+
+    document.getElementById("btn-reload").addEventListener("click", async () => {
+      try {
+        const rep = await apiJson("/reload", { method: "POST" });
+        showToast(`Обновлено: tools=${rep.tools}, новых=${(rep.added || []).length}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById("hitl-toggle").addEventListener("change", async (e) => {
+      try {
+        const pol = await apiJson("/policy", {
+          method: "POST",
+          body: JSON.stringify({ enabled: e.target.checked }),
+        });
+        state.policy = pol;
+        showToast(`HITL ${pol.enabled ? "включён" : "выключен"}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById("btn-save-threshold").addEventListener("click", async () => {
+      const thr = Number(document.getElementById("hitl-threshold").value);
+      try {
+        state.policy = await apiJson("/policy", {
+          method: "POST",
+          body: JSON.stringify({ amount_threshold: thr }),
+        });
+        showToast(`Порог HITL: ${thr} коп.`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    document.getElementById("map-filter-text").addEventListener("input", (e) => {
+      state.mapText = e.target.value;
+      renderMapping();
+    });
+
+    document.getElementById("map-source-filters").addEventListener("click", (e) => {
+      const btn = e.target.closest("button[data-source]");
+      if (!btn) return;
+      state.mapSource = btn.getAttribute("data-source");
+      document.querySelectorAll("#map-source-filters button").forEach((b) => {
+        b.classList.toggle("primary", b === btn);
+      });
+      renderMapping();
+    });
+
+    const searchModeSel = document.getElementById("pg-search-mode");
+    function syncSearchModeUi() {
+      const isCode = searchModeSel.value === "code";
+      document.getElementById("pg-search-code").hidden = !isCode;
+      document.getElementById("pg-search-query").hidden = isCode;
+      document.getElementById("pg-search-tag").hidden = isCode;
+      document.getElementById("pg-search-method").hidden = isCode;
+      document.getElementById("pg-search-schemas").parentElement.hidden = isCode;
+    }
+    searchModeSel.addEventListener("change", syncSearchModeUi);
+
+    document.getElementById("preset-search-regex").addEventListener("click", () => {
+      searchModeSel.value = "filter";
+      syncSearchModeUi();
+      document.getElementById("pg-search-query").value = "payment|receipt";
+      document.getElementById("pg-search-tag").value = "";
+      document.getElementById("pg-search-method").value = "";
+      document.getElementById("pg-search-schemas").checked = false;
+    });
+    document.getElementById("preset-search-custom").addEventListener("click", () => {
+      searchModeSel.value = "filter";
+      syncSearchModeUi();
+      document.getElementById("pg-search-query").value = "";
+      document.getElementById("pg-search-tag").value = "Custom";
+      document.getElementById("pg-search-method").value = "";
+      document.getElementById("pg-search-schemas").checked = true;
+    });
+    document.getElementById("preset-search-code").addEventListener("click", () => {
+      searchModeSel.value = "code";
+      syncSearchModeUi();
+      document.getElementById("pg-search-code").value =
+        "[{'name': t['name'], 'method': t['method'], 'required_args': t['required_args'], 'source': t['source']} for t in tools]";
+    });
+
+    document.getElementById("btn-run-search").addEventListener("click", async () => {
+      const payload = searchModeSel.value === "code"
+        ? { code: document.getElementById("pg-search-code").value }
+        : {
+            query: document.getElementById("pg-search-query").value || null,
+            tag: document.getElementById("pg-search-tag").value || null,
+            method: document.getElementById("pg-search-method").value || null,
+            include_schemas: document.getElementById("pg-search-schemas").checked,
+          };
+      const t0 = performance.now();
+      try {
+        const res = await apiJson("/api/search", { method: "POST", body: JSON.stringify(payload) });
+        document.getElementById("pg-search-out").textContent = JSON.stringify(res, null, 2);
+        document.getElementById("pg-search-meta").textContent = `OK (${(performance.now() - t0).toFixed(0)} мс)`;
+      } catch (err) {
+        document.getElementById("pg-search-out").textContent = err.message;
+        document.getElementById("pg-search-meta").textContent = "Ошибка";
+      }
+      await refreshAll();
+    });
+
+    document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.chain, null, 2);
+    document.getElementById("preset-exec-chain").addEventListener("click", () => {
+      document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.chain, null, 2);
+    });
+    document.getElementById("preset-exec-foreach").addEventListener("click", () => {
+      document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.foreach, null, 2);
+    });
+    document.getElementById("preset-exec-when").addEventListener("click", () => {
+      document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.when, null, 2);
+    });
+    document.getElementById("preset-exec-refund").addEventListener("click", () => {
+      document.getElementById("pg-exec-plan").value = JSON.stringify(PRESETS.refund, null, 2);
+    });
+
+    document.getElementById("btn-run-exec").addEventListener("click", async () => {
+      const t0 = performance.now();
+      try {
+        const plan = JSON.parse(document.getElementById("pg-exec-plan").value);
+        const res = await apiJson("/api/execute", { method: "POST", body: JSON.stringify({ plan }) });
+        document.getElementById("pg-exec-out").textContent = JSON.stringify(res, null, 2);
+        document.getElementById("pg-exec-meta").textContent =
+          res.status === "approval_required"
+            ? "Требуется HITL подтверждение!"
+            : `OK (${(performance.now() - t0).toFixed(0)} мс)`;
+      } catch (err) {
+        document.getElementById("pg-exec-out").textContent = err.message;
+        document.getElementById("pg-exec-meta").textContent = "Ошибка";
+      }
+      await refreshAll();
+    });
+
+    document.getElementById("act-schema").value = JSON.stringify({
+      type: "object",
+      properties: { payment_id: { type: "string" } },
+      required: ["payment_id"],
+      additionalProperties: false,
+    }, null, 2);
+    document.getElementById("act-plan").value = JSON.stringify({
+      steps: [
+        { id: "p", tool: "get_payment", arguments: { payment_id: { "$input": "payment_id" } } },
+        { id: "r", tool: "get_receipt", arguments: { receipt_id: { "$ref": "p.receipt_id" } } },
+      ],
+      return: ["p", "r"],
+    }, null, 2);
+
+    document.getElementById("btn-save-action").addEventListener("click", async () => {
+      try {
+        const tags = document.getElementById("act-tags").value
+          .split(",").map((s) => s.trim()).filter(Boolean);
+        const payload = {
+          name: document.getElementById("act-name").value.trim(),
+          description: document.getElementById("act-desc").value.trim(),
+          tags,
+          input_schema: JSON.parse(document.getElementById("act-schema").value),
+          plan: JSON.parse(document.getElementById("act-plan").value),
+        };
+        const res = await apiJson("/api/actions", { method: "POST", body: JSON.stringify(payload) });
+        showToast(`Сохранено действие: ${res.name}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    refreshAll();
+    setInterval(() => {
+      if (document.getElementById("autorefresh-toggle").checked && !document.hidden) {
+        refreshAll();
+      }
+    }, 2000);
+  </script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 """Local in-memory payment demo API. Amounts are integer minor units (kopecks)."""
 
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, Header, HTTPException, Query
@@ -36,6 +36,14 @@ class Refund(RefundRequest):
     id: str
     amount: Amount
     status: Literal["succeeded"] = "succeeded"
+
+
+class CustomRouteSpec(BaseModel):
+    path: str
+    operation_id: str
+    summary: str = ""
+    tag: str = "Dynamic"
+    sample_response: dict[str, Any] | list[Any] = Field(default_factory=lambda: {"ok": True})
 
 
 def create_demo_api() -> FastAPI:
@@ -185,6 +193,27 @@ def create_demo_api() -> FastAPI:
             app.openapi_schema = None
             extra_routes_enabled = True
         return {"enabled": True, "added_operations": ["list_currencies", "get_payment_summary"]}
+
+    @app.post("/_demo/add-custom-route", include_in_schema=False)
+    async def add_custom_route(spec: CustomRouteSpec) -> dict[str, Any]:
+        if not spec.path.startswith("/") or "?" in spec.path or "#" in spec.path:
+            raise HTTPException(400, "Invalid route path")
+        existing_paths = {getattr(r, "path", None) for r in app.routes}
+        existing_ops = {getattr(r, "operation_id", None) for r in app.routes}
+        if spec.path in existing_paths:
+            raise HTTPException(409, f"Route already exists: {spec.path}")
+        if spec.operation_id in existing_ops:
+            raise HTTPException(409, f"Operation ID already exists: {spec.operation_id}")
+
+        payload = spec.sample_response
+        desc = spec.summary or f"Dynamic endpoint {spec.path}"
+
+        @app.get(spec.path, operation_id=spec.operation_id, tags=[spec.tag], summary=desc)
+        async def _dynamic_route() -> dict[str, Any] | list[Any]:
+            return payload
+
+        app.openapi_schema = None
+        return {"added": True, "path": spec.path, "operation_id": spec.operation_id}
 
     @app.post("/_demo/reset", include_in_schema=False)
     async def reset_demo() -> dict[str, str]:
