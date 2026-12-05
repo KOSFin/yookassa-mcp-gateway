@@ -441,6 +441,7 @@
           <input type="checkbox" id="autorefresh-toggle" checked>
           <span>Автообновление 2с</span>
         </label>
+        <button type="button" id="btn-admin-key" class="small" hidden>Ключ админа</button>
         <button type="button" id="btn-reload" class="primary">Обновить OpenAPI</button>
         <a class="btn-link" href="/skill" download="SKILL.md">Скачать SKILL.md</a>
       </div>
@@ -839,6 +840,18 @@
     </form>
   </dialog>
 
+  <!-- MODAL: ADMIN API KEY -->
+  <dialog id="admin-dialog" class="compact" aria-labelledby="admin-dialog-title">
+    <h2 id="admin-dialog-title" style="margin-block-start:0;">Авторизация администратора</h2>
+    <p class="muted">Шлюз защищён <code>ADMIN_API_KEY</code>. Введите ключ для доступа к HITL, ролям, вебхукам и песочнице:</p>
+    <input type="password" id="admin-key-input" placeholder="Вставьте ADMIN_API_KEY" autocomplete="current-password">
+    <div class="dialog-actions">
+      <button type="button" id="admin-key-clear">Сбросить</button>
+      <button type="button" id="admin-key-cancel">Отмена</button>
+      <button type="button" id="admin-key-save" class="primary">Сохранить</button>
+    </div>
+  </dialog>
+
   <div id="toast" class="status-toast" hidden></div>
 
   <script>
@@ -916,11 +929,30 @@
     }
 
     async function apiJson(url, options = {}) {
-      const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+      const adminKey = sessionStorage.getItem("yk_admin_key") || "";
+      const extra = adminKey ? { "X-Admin-Key": adminKey } : {};
+      const headers = { "Content-Type": "application/json", ...extra, ...(options.headers || {}) };
       const resp = await fetch(url, { ...options, headers });
       const data = await resp.json().catch(() => ({}));
+      if (resp.status === 401 && data.admin_auth_required) {
+        const btn = document.getElementById("btn-admin-key");
+        btn.hidden = false;
+        btn.classList.add("warn-btn");
+        btn.textContent = "Ключ админа (вход)";
+      }
       if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
       return data;
+    }
+
+    async function apiAdminOptional(url) {
+      try {
+        return await apiJson(url);
+      } catch (err) {
+        if (String(err.message || "").includes("администратора") || String(err.message || "").includes("ADMIN_API_KEY")) {
+          return null;
+        }
+        throw err;
+      }
     }
 
     function sourceBadge(source) {
@@ -1393,30 +1425,41 @@
 
     async function refreshAll() {
       try {
-        const [health, metrics, mapping, actions, approvals, policy, packs, roles, agents, whRules, whLog] = await Promise.all([
+        const [authSt, health, metrics, mapping, actions, packs, roles, approvals, policy, agents, whRules, whLog] = await Promise.all([
+          apiJson("/auth/status").catch(() => ({ admin_auth_enabled: false })),
           apiJson("/health"),
           apiJson("/metrics"),
           apiJson("/mapping"),
           apiJson("/actions"),
-          apiJson("/approvals"),
-          apiJson("/policy"),
           apiJson("/packs"),
           apiJson("/roles"),
-          apiJson("/agents"),
-          apiJson("/webhooks/rules"),
-          apiJson("/webhooks/log"),
+          apiAdminOptional("/approvals"),
+          apiAdminOptional("/policy"),
+          apiAdminOptional("/agents"),
+          apiAdminOptional("/webhooks/rules"),
+          apiAdminOptional("/webhooks/log"),
         ]);
+        const keyBtn = document.getElementById("btn-admin-key");
+        if (authSt.admin_auth_enabled) {
+          keyBtn.hidden = false;
+          const hasKey = Boolean(sessionStorage.getItem("yk_admin_key"));
+          const unlocked = hasKey && approvals !== null;
+          keyBtn.classList.toggle("warn-btn", !unlocked);
+          keyBtn.textContent = unlocked ? "Ключ админа ✓" : "Ключ админа (вход)";
+        } else {
+          keyBtn.hidden = true;
+        }
         state.health = health;
         state.metrics = metrics;
         state.mapping = mapping;
         state.actions = actions.actions || [];
-        state.approvals = approvals.approvals || [];
-        state.policy = policy;
+        state.approvals = approvals ? (approvals.approvals || []) : [];
+        state.policy = policy || { enabled: false, amount_threshold: 10000 };
         state.packs = packs.packs || [];
         state.roles = roles.roles || [];
-        state.agents = agents.agents || [];
-        state.whRules = whRules.rules || [];
-        state.whDeliveries = whLog.deliveries || [];
+        state.agents = agents ? (agents.agents || []) : [];
+        state.whRules = whRules ? (whRules.rules || []) : [];
+        state.whDeliveries = whLog ? (whLog.deliveries || []) : [];
 
         renderHeaderAndKpis();
         renderMapping();
@@ -1461,6 +1504,25 @@
         showToast(`Обновлено: tools=${rep.tools}, новых=${(rep.added || []).length}`);
         await refreshAll();
       } catch (err) { showToast(err.message, true); }
+    });
+
+    const adminDialog = document.getElementById("admin-dialog");
+    document.getElementById("btn-admin-key").addEventListener("click", () => {
+      document.getElementById("admin-key-input").value = sessionStorage.getItem("yk_admin_key") || "";
+      adminDialog.showModal();
+    });
+    document.getElementById("admin-key-cancel").addEventListener("click", () => adminDialog.close());
+    document.getElementById("admin-key-clear").addEventListener("click", async () => {
+      sessionStorage.removeItem("yk_admin_key");
+      adminDialog.close();
+      await refreshAll();
+    });
+    document.getElementById("admin-key-save").addEventListener("click", async () => {
+      const val = document.getElementById("admin-key-input").value.trim();
+      if (val) sessionStorage.setItem("yk_admin_key", val);
+      else sessionStorage.removeItem("yk_admin_key");
+      adminDialog.close();
+      await refreshAll();
     });
 
     document.getElementById("hitl-toggle").addEventListener("change", async (e) => {

@@ -18,6 +18,7 @@ from gateway.executor import Plan
 
 if TYPE_CHECKING:
     from gateway.registry import ToolRegistry
+    from gateway.storage import GatewayStorage
 
 RISKY_NAME_PATTERN = re.compile(r"(refund|cancel|payout|delete|deactivate)", re.IGNORECASE)
 
@@ -143,11 +144,31 @@ class PendingApproval:
 
 
 class ApprovalStore:
-    """In-memory queue of pending/resolved HITL approvals (newest first, capped at 100)."""
+    """Queue of pending/resolved HITL approvals (newest first, capped at 100), optionally SQLite-backed."""
 
-    def __init__(self, maxlen: int = 100) -> None:
+    def __init__(self, maxlen: int = 100, storage: GatewayStorage | None = None) -> None:
+        self._storage = storage
         self._items: deque[PendingApproval] = deque(maxlen=maxlen)
         self._by_id: dict[str, PendingApproval] = {}
+        if storage is not None:
+            for row in reversed(storage.load_approvals(maxlen)):
+                item = PendingApproval(
+                    id=row["id"],
+                    plan_hash=row["plan_hash"],
+                    plan=row["plan"],
+                    risky_steps=row["risky_steps"],
+                    status=row["status"],
+                    created_at=row["created_at"],
+                    resolved_at=row.get("resolved_at"),
+                    result=row.get("result"),
+                    error=row.get("error"),
+                )
+                self._items.appendleft(item)
+                self._by_id[item.id] = item
+
+    def save(self, item: PendingApproval) -> None:
+        if self._storage is not None:
+            self._storage.upsert_approval(item.to_dict())
 
     def create(self, plan_dict: dict[str, Any], findings: list[RiskFinding]) -> PendingApproval:
         approval = PendingApproval(
@@ -163,6 +184,7 @@ class ApprovalStore:
             self._by_id.pop(evicted.id, None)
         self._items.appendleft(approval)
         self._by_id[approval.id] = approval
+        self.save(approval)
         return approval
 
     def get(self, approval_id: str) -> PendingApproval | None:
@@ -182,6 +204,7 @@ class ApprovalStore:
             raise ValueError(f"Approval {approval_id} is already {item.status}")
         item.status = "approved"
         item.resolved_at = _utc_now_iso()
+        self.save(item)
         return item
 
     def reject(self, approval_id: str) -> PendingApproval:
@@ -192,6 +215,7 @@ class ApprovalStore:
             raise ValueError(f"Approval {approval_id} is already {item.status}")
         item.status = "rejected"
         item.resolved_at = _utc_now_iso()
+        self.save(item)
         return item
 
     def consume_for_plan(self, approval_id: str, plan_dict: dict[str, Any]) -> PendingApproval:

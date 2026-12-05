@@ -28,6 +28,13 @@ from gateway.packs import install_pack, list_packs
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
 from gateway.scopes import ROLES, AgentContext, AgentRegistry, check_plan_scope, tool_allowed_for_role
+from gateway.security import (
+    ProductionMiddleware,
+    parse_allowed_cidrs,
+    verify_admin_request,
+    verify_webhook_request,
+)
+from gateway.storage import GatewayStorage
 from gateway.upstream import UpstreamMCPBridge
 from gateway.watcher import CatalogManager
 from gateway.webhooks import WebhookEngine
@@ -61,19 +68,27 @@ def create_gateway(
             custom_actions_dir if custom_actions_dir is not None else base_cfg.custom_actions_dir
         ),
     )
+    resolved_actions_dir = cfg.custom_actions_dir or (
+        str(Path(cfg.data_dir) / "custom_actions") if cfg.data_dir else ""
+    )
+    storage = GatewayStorage(Path(cfg.data_dir) / "gateway.db") if cfg.data_dir else None
+    allowed_webhook_cidrs = parse_allowed_cidrs(cfg.webhook_allowed_cidrs)
 
     @asynccontextmanager
     async def lifespan(_: FastMCP):
-        nonlocal http, registry, monty, manager, store
+        nonlocal http, registry, monty, manager, store, is_started
         watch_task: asyncio.Task | None = None
+        http_limits = httpx.Limits(max_connections=100, max_keepalive_connections=20)
         async with (
-            httpx.AsyncClient(timeout=cfg.http_timeout_secs, trust_env=False) as http,
-            AsyncMonty(max_processes=1, checkout_timeout=2, request_timeout=2) as monty,
+            httpx.AsyncClient(timeout=cfg.http_timeout_secs, trust_env=False, limits=http_limits) as http,
+            AsyncMonty(max_processes=cfg.monty_max_processes, checkout_timeout=3, request_timeout=2) as monty,
         ):
             registry = ToolRegistry(
                 cfg.rest_base_url,
                 http,
                 default_headers=cfg.build_auth_headers(),
+                dedup_window_secs=cfg.dedup_window_secs,
+                max_response_bytes=cfg.max_response_bytes,
             )
             upstream_bridge = (
                 UpstreamMCPBridge(
@@ -95,45 +110,76 @@ def create_gateway(
             report = await manager.reload(force=True, include_upstream=True)
             LOGGER.info("Catalog loaded: %s", report)
 
-            store = ActionStore(cfg.custom_actions_dir) if cfg.custom_actions_dir else None
+            store = ActionStore(resolved_actions_dir) if resolved_actions_dir else None
             if store is not None:
+                pending_actions = list(store.load_all())
                 loaded_actions = 0
-                for action in store.load_all():
-                    try:
-                        registry.register_action(action)
-                        loaded_actions += 1
-                    except ValueError as exc:
-                        LOGGER.warning("Skipping invalid persisted custom action %s: %s", action.name, exc)
+                while pending_actions:
+                    next_pending: list[CustomAction] = []
+                    progress = False
+                    last_errors: dict[str, str] = {}
+                    for action in pending_actions:
+                        try:
+                            registry.register_action(action)
+                            loaded_actions += 1
+                            progress = True
+                        except ValueError as exc:
+                            next_pending.append(action)
+                            last_errors[action.name] = str(exc)
+                    if not progress:
+                        for action in next_pending:
+                            LOGGER.warning(
+                                "Skipping invalid persisted custom action %s: %s",
+                                action.name,
+                                last_errors.get(action.name, "unknown error"),
+                            )
+                        break
+                    pending_actions = next_pending
                 if loaded_actions:
-                    LOGGER.info("Loaded %d custom actions from %s", loaded_actions, cfg.custom_actions_dir)
+                    LOGGER.info("Loaded %d custom actions from %s", loaded_actions, resolved_actions_dir)
 
+            is_started = True
             if cfg.poll_interval_secs > 0:
                 watch_task = asyncio.create_task(manager.watch_loop())
             try:
                 yield
             finally:
+                is_started = False
                 if watch_task is not None:
                     watch_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await watch_task
+                if storage is not None:
+                    storage.close()
 
     http: httpx.AsyncClient
     registry: ToolRegistry
     monty: AsyncMonty
     manager: CatalogManager
     store: ActionStore | None = None
+    is_started = False
+    loaded_policy = storage.load_policy() if storage is not None else None
     policy = ApprovalPolicy(
-        enabled=cfg.require_approval,
-        amount_threshold=cfg.approval_amount_threshold,
+        enabled=loaded_policy[0] if loaded_policy is not None else cfg.require_approval,
+        amount_threshold=loaded_policy[1] if loaded_policy is not None else cfg.approval_amount_threshold,
     )
-    approvals = ApprovalStore()
-    metrics = GatewayMetrics()
-    agents = AgentRegistry(cfg.agent_tokens)
+    approvals = ApprovalStore(storage=storage)
+    metrics = GatewayMetrics(storage=storage)
+    agents = AgentRegistry(cfg.agent_tokens, storage=storage)
     webhooks = WebhookEngine(
-        Path(cfg.custom_actions_dir) / "_webhook_rules.json" if cfg.custom_actions_dir else None
+        Path(resolved_actions_dir) / "_webhook_rules.json" if resolved_actions_dir else None,
+        storage=storage,
     )
     cached_gateway_tools: list[dict[str, JsonValue]] | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
+
+    def _require_admin(request: Request) -> JSONResponse | None:
+        if not verify_admin_request(request, cfg.admin_api_key):
+            return JSONResponse(
+                {"error": "Требуется ключ администратора (X-Admin-Key)", "admin_auth_required": True},
+                status_code=401,
+            )
+        return None
 
     def _scoped_registry(ctx: AgentContext) -> ToolRegistry:
         if ctx.role == "admin":
@@ -353,6 +399,7 @@ def create_gateway(
             if approved_item is not None:
                 approved_item.status = "executed"
                 approved_item.result = result
+                approvals.save(approved_item)
             metrics.record_execute(
                 plan_dict,
                 result,
@@ -505,6 +552,8 @@ def create_gateway(
 
     @mcp.custom_route("/api/search", methods=["POST"])
     async def api_search(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         try:
             body = await request.json()
             if not isinstance(body, dict):
@@ -524,6 +573,8 @@ def create_gateway(
 
     @mcp.custom_route("/api/execute", methods=["POST"])
     async def api_execute(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         try:
             body = await request.json()
             if not isinstance(body, dict):
@@ -545,6 +596,8 @@ def create_gateway(
 
     @mcp.custom_route("/api/actions", methods=["POST"])
     async def api_save_action(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         try:
             body = await request.json()
             if not isinstance(body, dict):
@@ -573,6 +626,32 @@ def create_gateway(
     async def health(_: Request) -> JSONResponse:
         return JSONResponse(manager.status())
 
+    @mcp.custom_route("/ready", methods=["GET"])
+    async def ready(_: Request) -> JSONResponse:
+        if not is_started or not registry.list_openapi():
+            return JSONResponse({"ready": False, "tools": 0}, status_code=503)
+        return JSONResponse(
+            {
+                "ready": True,
+                "openapi_tools": len(registry.list_openapi()),
+                "total_tools": len(registry.list()),
+            }
+        )
+
+    @mcp.custom_route("/auth/status", methods=["GET"])
+    async def auth_status(_: Request) -> JSONResponse:
+        return JSONResponse(
+            {
+                "admin_auth_enabled": bool(cfg.admin_api_key),
+                "strict_agent_auth": agents.strict_auth,
+                "persistence_enabled": storage is not None,
+                "dedup_window_secs": cfg.dedup_window_secs,
+                "rate_limit_rpm": cfg.rate_limit_rpm,
+                "webhook_secret_enabled": bool(cfg.webhook_secret),
+                "webhook_cidr_restricted": bool(allowed_webhook_cidrs),
+            }
+        )
+
     @mcp.custom_route("/catalog", methods=["GET"])
     async def catalog(_: Request) -> JSONResponse:
         return JSONResponse(manager.catalog_view())
@@ -584,6 +663,8 @@ def create_gateway(
 
     @mcp.custom_route("/actions/{name}", methods=["DELETE"])
     async def delete_action(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         name = request.path_params["name"]
         try:
             removed_mem = registry.remove_action(name)
@@ -606,6 +687,8 @@ def create_gateway(
 
     @mcp.custom_route("/agents", methods=["GET", "POST"])
     async def manage_agents(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         if request.method == "POST":
             try:
                 body = await request.json()
@@ -619,6 +702,8 @@ def create_gateway(
 
     @mcp.custom_route("/agents/{agent_id}", methods=["DELETE"])
     async def revoke_agent(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         agent_id = request.path_params["agent_id"]
         try:
             removed = agents.delete_agent(agent_id)
@@ -634,6 +719,8 @@ def create_gateway(
 
     @mcp.custom_route("/packs/{pack_id}/install", methods=["POST"])
     async def install_pack_route(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         pack_id = request.path_params["pack_id"]
         try:
             report = install_pack(pack_id, registry, store)
@@ -644,6 +731,8 @@ def create_gateway(
 
     @mcp.custom_route("/webhooks/rules", methods=["GET", "POST"])
     async def webhook_rules(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         if request.method == "POST":
             try:
                 body = await request.json()
@@ -665,17 +754,29 @@ def create_gateway(
 
     @mcp.custom_route("/webhooks/rules/{rule_id}", methods=["DELETE"])
     async def delete_webhook_rule(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         rule_id = request.path_params["rule_id"]
         if not webhooks.delete_rule(rule_id):
             return JSONResponse({"error": f"Unknown rule_id: {rule_id}"}, status_code=404)
         return JSONResponse({"deleted": rule_id})
 
     @mcp.custom_route("/webhooks/log", methods=["GET"])
-    async def webhook_log(_: Request) -> JSONResponse:
+    async def webhook_log(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         return JSONResponse({"deliveries": webhooks.list_deliveries()})
 
     @mcp.custom_route("/webhooks/yookassa", methods=["POST"])
     async def receive_yookassa_webhook(request: Request) -> JSONResponse:
+        ok, reason = verify_webhook_request(
+            request,
+            secret=cfg.webhook_secret,
+            allowed_cidrs=allowed_webhook_cidrs,
+            trust_proxy_headers=cfg.trust_proxy_headers,
+        )
+        if not ok:
+            return JSONResponse({"error": reason}, status_code=403)
         try:
             payload = await request.json()
         except ValueError:
@@ -688,6 +789,8 @@ def create_gateway(
 
     @mcp.custom_route("/policy", methods=["GET", "POST"])
     async def policy_route(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         if request.method == "POST":
             try:
                 body = await request.json()
@@ -704,14 +807,20 @@ def create_gateway(
                 if not isinstance(thr, int) or isinstance(thr, bool) or thr < 0:
                     return JSONResponse({"error": "amount_threshold must be a non-negative integer"}, status_code=400)
                 policy.amount_threshold = thr
+            if storage is not None:
+                storage.save_policy(policy.enabled, policy.amount_threshold)
         return JSONResponse({"enabled": policy.enabled, "amount_threshold": policy.amount_threshold})
 
     @mcp.custom_route("/approvals", methods=["GET"])
-    async def list_approvals(_: Request) -> JSONResponse:
+    async def list_approvals(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         return JSONResponse({"approvals": approvals.list_all(), "pending_count": approvals.pending_count()})
 
     @mcp.custom_route("/approvals/{approval_id}/approve", methods=["POST"])
     async def approve_action(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         approval_id = request.path_params["approval_id"]
         run_now = True
         raw = await request.body()
@@ -736,6 +845,7 @@ def create_gateway(
             result, call_count = await execute_plan_with_stats(plan_obj, registry)
             item.status = "executed"
             item.result = result
+            approvals.save(item)
             metrics.record_execute(
                 item.plan,
                 result,
@@ -748,10 +858,13 @@ def create_gateway(
             return JSONResponse({"approval": item.to_dict(), "result": result})
         except ValueError as exc:
             item.error = str(exc)
+            approvals.save(item)
             return JSONResponse({"approval": item.to_dict(), "error": str(exc)}, status_code=422)
 
     @mcp.custom_route("/approvals/{approval_id}/reject", methods=["POST"])
     async def reject_action(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         approval_id = request.path_params["approval_id"]
         try:
             item = approvals.reject(approval_id)
@@ -813,7 +926,9 @@ def create_gateway(
         )
 
     @mcp.custom_route("/reload", methods=["POST"])
-    async def reload(_: Request) -> JSONResponse:
+    async def reload(request: Request) -> JSONResponse:
+        if (denied := _require_admin(request)) is not None:
+            return denied
         t0 = time.perf_counter()
         try:
             report = await manager.reload(force=True, include_upstream=True)
@@ -834,7 +949,12 @@ def create_gateway(
             metrics.record_reload({}, duration_ms=(time.perf_counter() - t0) * 1000, status="error", error=str(exc))
             return JSONResponse({"error": "Reload failed. See gateway logs."}, status_code=422)
 
-    return mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True, json_response=True)
+    http_app = mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True, json_response=True)
+    return ProductionMiddleware(
+        http_app,
+        rate_limit_rpm=cfg.rate_limit_rpm,
+        trust_proxy_headers=cfg.trust_proxy_headers,
+    )
 
 
 app = create_gateway(config=GatewayConfig.from_env())

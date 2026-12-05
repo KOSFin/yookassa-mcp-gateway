@@ -8,13 +8,16 @@ from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from uuid import uuid4
 
 from pydantic import JsonValue
 
 from gateway.executor import Plan
 from gateway.scopes import AgentContext
+
+if TYPE_CHECKING:
+    from gateway.storage import GatewayStorage
 
 
 def _utc_now_iso() -> str:
@@ -60,8 +63,14 @@ class WebhookRule:
 class WebhookEngine:
     """Matches incoming YooKassa webhook notifications against rules and invokes gateway actions."""
 
-    def __init__(self, rules_path: Path | None = None, max_deliveries: int = 50) -> None:
+    def __init__(
+        self,
+        rules_path: Path | None = None,
+        max_deliveries: int = 50,
+        storage: GatewayStorage | None = None,
+    ) -> None:
         self.rules_path = rules_path
+        self._storage = storage
         self._rules: dict[str, WebhookRule] = {}
         self._deliveries: deque[dict[str, Any]] = deque(maxlen=max_deliveries)
         if self.rules_path is not None and self.rules_path.exists():
@@ -73,6 +82,9 @@ class WebhookEngine:
                         self._rules[rule.id] = rule
             except (OSError, ValueError, KeyError, TypeError):
                 pass
+        if storage is not None:
+            for entry in reversed(storage.load_webhook_deliveries(max_deliveries)):
+                self._deliveries.appendleft(entry)
 
     def _persist(self) -> None:
         if self.rules_path is None:
@@ -183,6 +195,8 @@ class WebhookEngine:
                     "error": str(exc),
                 }
             self._deliveries.appendleft(entry)
+            if self._storage is not None:
+                self._storage.append_webhook_delivery(entry)
             executions.append(entry)
 
         return {

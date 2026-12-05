@@ -11,6 +11,7 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from gateway.registry import ToolRegistry
+    from gateway.storage import GatewayStorage
 
 _TOKEN_CHUNK = re.compile(r"[A-Za-zА-Яа-яёЁ0-9_]+|[^\s\w]")
 
@@ -41,18 +42,43 @@ def _preview(data: Any, limit: int = 160) -> str:
 class GatewayMetrics:
     """Tracks MCP calls, REST calls, LLM roundtrips saved, and token savings."""
 
-    def __init__(self, max_events: int = 100) -> None:
+    def __init__(self, max_events: int = 100, storage: GatewayStorage | None = None) -> None:
+        self._storage = storage
         self._events: deque[dict[str, Any]] = deque(maxlen=max_events)
-        self.search_filter_calls: int = 0
-        self.search_code_calls: int = 0
-        self.execute_calls: int = 0
-        self.save_action_calls: int = 0
-        self.reload_calls: int = 0
-        self.total_rest_calls: int = 0
-        self.llm_roundtrips_saved: int = 0
-        self.actual_search_tokens_spent: int = 0
-        self.schema_overhead_saved_tokens: int = 0
-        self.roundtrip_overhead_saved_tokens: int = 0
+        counters = storage.load_counters() if storage is not None else {}
+        self.search_filter_calls: int = counters.get("search_filter_calls", 0)
+        self.search_code_calls: int = counters.get("search_code_calls", 0)
+        self.execute_calls: int = counters.get("execute_calls", 0)
+        self.save_action_calls: int = counters.get("save_action_calls", 0)
+        self.reload_calls: int = counters.get("reload_calls", 0)
+        self.total_rest_calls: int = counters.get("total_rest_calls", 0)
+        self.llm_roundtrips_saved: int = counters.get("llm_roundtrips_saved", 0)
+        self.actual_search_tokens_spent: int = counters.get("actual_search_tokens_spent", 0)
+        self.schema_overhead_saved_tokens: int = counters.get("schema_overhead_saved_tokens", 0)
+        self.roundtrip_overhead_saved_tokens: int = counters.get("roundtrip_overhead_saved_tokens", 0)
+        if storage is not None:
+            for ev in reversed(storage.load_audit_events(max_events)):
+                self._events.appendleft(ev)
+
+    def _persist(self, event: dict[str, Any]) -> None:
+        self._events.appendleft(event)
+        if self._storage is None:
+            return
+        self._storage.append_audit_event(event)
+        self._storage.save_counters(
+            {
+                "search_filter_calls": self.search_filter_calls,
+                "search_code_calls": self.search_code_calls,
+                "execute_calls": self.execute_calls,
+                "save_action_calls": self.save_action_calls,
+                "reload_calls": self.reload_calls,
+                "total_rest_calls": self.total_rest_calls,
+                "llm_roundtrips_saved": self.llm_roundtrips_saved,
+                "actual_search_tokens_spent": self.actual_search_tokens_spent,
+                "schema_overhead_saved_tokens": self.schema_overhead_saved_tokens,
+                "roundtrip_overhead_saved_tokens": self.roundtrip_overhead_saved_tokens,
+            }
+        )
 
     def catalog_comparison(
         self,
@@ -107,7 +133,7 @@ class GatewayMetrics:
         self.actual_search_tokens_spent += ret_tokens
         self.schema_overhead_saved_tokens += comp["per_round_saved_tokens"]
 
-        self._events.appendleft(
+        self._persist(
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
@@ -154,7 +180,7 @@ class GatewayMetrics:
         tools_seq = [s.get("tool", "?") for s in plan_dict.get("steps", []) if isinstance(s, dict)]
         summary = " -> ".join(tools_seq)
 
-        self._events.appendleft(
+        self._persist(
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
@@ -187,7 +213,7 @@ class GatewayMetrics:
     ) -> None:
         self.save_action_calls += 1
         ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
-        self._events.appendleft(
+        self._persist(
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
@@ -210,7 +236,7 @@ class GatewayMetrics:
     def record_reload(self, report: dict[str, Any], *, duration_ms: float, status: str, error: str | None = None) -> None:
         self.reload_calls += 1
         ret_bytes, ret_tokens = estimate_tokens(report if error is None else {"error": error})
-        self._events.appendleft(
+        self._persist(
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),

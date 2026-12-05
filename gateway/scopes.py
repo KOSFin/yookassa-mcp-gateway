@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 from dataclasses import dataclass
@@ -15,8 +16,17 @@ from gateway.policy import _extract_amount_minor_units
 if TYPE_CHECKING:
     from gateway.compiler import Tool
     from gateway.registry import ToolRegistry
+    from gateway.storage import GatewayStorage
 
 RoleName = Literal["admin", "support", "analyst"]
+
+
+def hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _mask_token(token: str) -> str:
+    return f"{token[:8]}...{token[-4:]}" if len(token) > 12 else "***"
 
 
 def _utc_now_iso() -> str:
@@ -88,14 +98,16 @@ class AgentIdentity:
     token: str
     created_at: str
     from_env: bool = False
+    token_hash: str = ""
+    token_preview: str = ""
 
     def public_dict(self) -> dict[str, Any]:
-        masked = f"{self.token[:8]}...{self.token[-4:]}" if len(self.token) > 12 else "***"
+        preview = self.token_preview or _mask_token(self.token)
         return {
             "id": self.id,
             "name": self.name,
             "role": self.role,
-            "token_preview": masked,
+            "token_preview": preview,
             "created_at": self.created_at,
             "from_env": self.from_env,
         }
@@ -115,10 +127,29 @@ class AgentContext:
 class AgentRegistry:
     """Manages per-agent API tokens and resolves incoming requests to an AgentContext."""
 
-    def __init__(self, agent_tokens_env: str = "") -> None:
+    def __init__(self, agent_tokens_env: str = "", storage: GatewayStorage | None = None) -> None:
+        self._storage = storage
         self._by_id: dict[str, AgentIdentity] = {}
-        self._by_token: dict[str, AgentIdentity] = {}
+        self._by_token_hash: dict[str, AgentIdentity] = {}
         self.strict_auth: bool = bool(agent_tokens_env.strip())
+
+        if storage is not None:
+            for row in storage.load_agents():
+                role_str = str(row["role"]).strip().lower()
+                if role_str not in ROLES:
+                    continue
+                ident = AgentIdentity(
+                    id=row["id"],
+                    name=row["name"],
+                    role=role_str,  # type: ignore[arg-type]
+                    token="",
+                    created_at=row["created_at"],
+                    from_env=False,
+                    token_hash=row["token_hash"],
+                    token_preview=row["token_preview"],
+                )
+                self._by_id[ident.id] = ident
+                self._by_token_hash[ident.token_hash] = ident
 
         if agent_tokens_env.strip():
             for idx, entry in enumerate(agent_tokens_env.split(","), 1):
@@ -133,16 +164,20 @@ class AgentRegistry:
                     name, token = lhs.split(":", 1)
                 else:
                     name, token = f"env-{role_str}-{idx}", lhs
+                raw_token = token.strip()
+                thash = hash_token(raw_token)
                 ident = AgentIdentity(
                     id=f"env_{idx}",
                     name=name.strip(),
                     role=role_str,  # type: ignore[arg-type]
-                    token=token.strip(),
+                    token=raw_token,
                     created_at=_utc_now_iso(),
                     from_env=True,
+                    token_hash=thash,
+                    token_preview=_mask_token(raw_token),
                 )
                 self._by_id[ident.id] = ident
-                self._by_token[ident.token] = ident
+                self._by_token_hash[thash] = ident
 
     def create_agent(self, name: str, role: str) -> AgentIdentity:
         clean_name = name.strip()
@@ -151,16 +186,30 @@ class AgentRegistry:
         role_lc = role.strip().lower()
         if role_lc not in ROLES:
             raise ValueError(f"Неизвестная роль '{role}'. Доступны: {', '.join(ROLES)}")
+        raw_token = f"yk_mcp_{secrets.token_urlsafe(18)}"
+        thash = hash_token(raw_token)
+        preview = _mask_token(raw_token)
         ident = AgentIdentity(
             id=f"agt_{uuid4().hex[:10]}",
             name=clean_name,
             role=role_lc,  # type: ignore[arg-type]
-            token=f"yk_mcp_{secrets.token_urlsafe(18)}",
+            token=raw_token,
             created_at=_utc_now_iso(),
             from_env=False,
+            token_hash=thash,
+            token_preview=preview,
         )
         self._by_id[ident.id] = ident
-        self._by_token[ident.token] = ident
+        self._by_token_hash[thash] = ident
+        if self._storage is not None:
+            self._storage.save_agent(
+                agent_id=ident.id,
+                name=ident.name,
+                role=ident.role,
+                token_hash=thash,
+                token_preview=preview,
+                created_at=ident.created_at,
+            )
         return ident
 
     def delete_agent(self, agent_id: str) -> bool:
@@ -170,7 +219,10 @@ class AgentRegistry:
         if ident.from_env:
             raise ValueError("Токены из переменной окружения AGENT_TOKENS нельзя удалить через API")
         self._by_id.pop(agent_id, None)
-        self._by_token.pop(ident.token, None)
+        if ident.token_hash:
+            self._by_token_hash.pop(ident.token_hash, None)
+        if self._storage is not None:
+            self._storage.delete_agent(agent_id)
         return True
 
     def list_agents(self) -> list[dict[str, Any]]:
@@ -181,7 +233,7 @@ class AgentRegistry:
         auth = lc.get("authorization", "").strip()
         if auth.lower().startswith("bearer "):
             token = auth[7:].strip()
-            ident = self._by_token.get(token)
+            ident = self._by_token_hash.get(hash_token(token))
             if ident is not None:
                 return AgentContext(name=ident.name, role=ident.role, agent_id=ident.id)
             raise ValueError("Неверный или отозванный Bearer-токен агента")
