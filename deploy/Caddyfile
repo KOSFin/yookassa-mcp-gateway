@@ -1,0 +1,16 @@
+{$GATEWAY_DOMAIN::80} {
+	encode gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	reverse_proxy gateway:8000 {
+		# Disable response buffering so MCP Streamable HTTP / SSE streams stay low-latency
+		flush_interval -1
+	}
+}

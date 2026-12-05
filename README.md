@@ -62,6 +62,19 @@ make demo
 
 ---
 
+## Продакшен-деплой на VPS
+
+Проект готов к боевому развёртыванию за обратным прокси Caddy 2 (HTTPS) с персистентным хранилищем SQLite WAL (`/data/gateway.db`), защитой админки (`ADMIN_API_KEY`), проверкой IP/секрета вебхуков ЮKassa, rate limiting, защитой от дублей мутаций и подсказками в ошибках для LLM:
+
+```bash
+# Интерактивная установка в 1 команду (генерирует .env, ключи и поднимает Docker-стек):
+./deploy/deploy.sh
+```
+
+Подробная схема продакшен-архитектуры, модель безопасности и переключение на песочницу/прод ЮKassa — в [docs/PRODUCTION_ARCHITECTURE.md](docs/PRODUCTION_ARCHITECTURE.md).
+
+---
+
 ## Запуск сервисов вручную
 
 ### 1. Демонстрационный REST API (порт 8001)
@@ -180,6 +193,15 @@ REST_BASE_URL=http://127.0.0.1:8001 \
 | `REQUIRE_APPROVAL` | `false` | Включить HITL-подтверждение для возвратов, удалений и крупных сумм |
 | `APPROVAL_AMOUNT_THRESHOLD` | `10000` | Порог суммы (в копейках), с которого платёж требует HITL-подтверждения |
 | `AGENT_TOKENS` | — | CSV `name:token=role` (или `token=role`) для статических ключей агентов (`analyst`\|`support`\|`admin`); при непустом значении включает строгую проверку Bearer-токена (`strict_auth=true`) |
+| `DATA_DIR` | — | Каталог SQLite-БД `gateway.db` (персистентность агентов, HITL, логов и метрик) |
+| `ADMIN_API_KEY` | — | Ключ для защиты управляющих маршрутов (`/policy`, `/approvals`, `/agents`, `/reload`, `/api/*`) |
+| `WEBHOOK_SECRET` | — | Секрет для `POST /webhooks/yookassa` (`X-Webhook-Secret` или `?secret=`) |
+| `WEBHOOK_ALLOWED_CIDRS` | — | Белый список подсетей вебхуков (`yookassa` разворачивается в официальные CIDR ЮKassa) |
+| `TRUST_PROXY_HEADERS` | `false` | Доверять `X-Forwarded-For` / `X-Real-IP` за обратным прокси (Caddy/Nginx) |
+| `RATE_LIMIT_RPM` | `0` | Ограничение запросов/мин на `/mcp`, `/api/*`, `/webhooks/yookassa` (`0` — выключено) |
+| `DEDUP_WINDOW_SECS` | `0` | Окно защиты (в секундах) от повторных мутаций без явного `Idempotence-Key` |
+| `MAX_RESPONSE_BYTES` | `262144` | Порог усечения сверхкрупных ответов REST API |
+| `MONTY_MAX_PROCESSES` | `2` | Число воркеров песочницы Pydantic Monty (`1..8`) |
 | `REST_BASIC_AUTH_USER` | — | Логин Basic Auth (например, `shopId` ЮKassa) |
 | `REST_BASIC_AUTH_PASSWORD` | — | Пароль Basic Auth (секретный ключ ЮKassa) |
 | `REST_BEARER_TOKEN` | — | Bearer-токен (приоритетнее Basic Auth, если заданы оба) |
@@ -237,15 +259,23 @@ yookassa/
     ├── upstream.py      # Streamable HTTP мост к официальному MCP ЮKassa
     ├── policy.py        # Политика рисков и очередь подтверждений (HITL)
     ├── scopes.py        # Мультиагентные роли (analyst/support/admin) и реестр ключей
+    ├── storage.py       # SQLite WAL персистентность (/data/gateway.db)
+    ├── security.py      # Админ-ключ, CIDR/секрет вебхуков, rate-limiter, ASGI middleware
     ├── packs.py         # Стартовые бизнес-пакеты действий (shop_starter, yookassa_pro)
     ├── webhooks.py      # Правила и обработчик входящих вебхуков ЮKassa
     ├── metrics.py       # Детерминированный подсчёт экономии токенов (по агентам и всего)
     ├── watcher.py       # CatalogManager и фоновый polling OpenAPI (ETag / SHA-256)
-    ├── registry.py      # Единый реестр (Official MCP + OpenAPI + Custom Actions)
+    ├── registry.py      # Единый реестр (ретраи GET, DuplicateGuard, подсказки ошибок)
     ├── codemode.py      # Гибридный поиск (regex/фильтры + песочница Pydantic Monty)
     ├── executor.py      # Процессор планов execute(plan) и dry_run-анализатор
     ├── ui/index.html    # Веб-дашборд (маппинг, dry-run, паки, роли, вебхуки, HITL)
-    └── main.py          # FastMCP + HTTP API (/ui, /metrics, /mapping, /packs, /roles, /webhooks)
+    └── main.py          # FastMCP + HTTP API (/ui, /ready, /metrics, /packs, /roles, /webhooks)
+├── deploy/
+│   ├── Caddyfile        # Обратный прокси Caddy 2 с авто-HTTPS и flush_interval -1
+│   └── deploy.sh        # Интерактивный скрипт деплоя на VPS в 1 команду
+├── Dockerfile           # Multi-stage продакшен-образ (non-root appuser + HEALTHCHECK)
+├── docker-compose.yml   # Продакшен-стек (gateway + caddy + опциональный профиль demo)
+├── .env.prod.example    # Шаблон окружения для VPS
 ├── skills/
 │   └── yookassa-mcp-gateway/
 │       └── SKILL.md     # Готовый скачиваемый Skill для ИИ-агентов продавца
@@ -258,8 +288,9 @@ yookassa/
 ├── specs/
 │   └── yookassa.yaml    # Официальная OpenAPI-спецификация ЮKassa (36 операций)
 ├── docs/
-│   ├── ARCHITECTURE.md  # Подробная архитектура, диаграммы и безопасность
-│   └── PLAN_DSL.md      # Справочник конфигурации планов execute(plan)
+│   ├── ARCHITECTURE.md            # Детальная архитектура модулей и безопасность
+│   ├── PRODUCTION_ARCHITECTURE.md # Топология на VPS, модель угроз и деплой
+│   └── PLAN_DSL.md                # Справочник конфигурации планов execute(plan)
 ├── tests/               # Модульные и интеграционные тесты (pytest)
 ├── Makefile             # Удобные команды запуска и проверки
 ```

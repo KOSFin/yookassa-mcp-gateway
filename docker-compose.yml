@@ -1,0 +1,76 @@
+services:
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: yookassa-mcp-gateway
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /data
+      CUSTOM_ACTIONS_DIR: /data/custom_actions
+      TRUST_PROXY_HEADERS: "true"
+      DEDUP_WINDOW_SECS: ${DEDUP_WINDOW_SECS:-30}
+      RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-120}
+      MONTY_MAX_PROCESSES: ${MONTY_MAX_PROCESSES:-2}
+    volumes:
+      - gateway_data:/data
+    expose:
+      - "8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/appuser/.cache
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 4
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: yookassa-mcp-caddy
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      GATEWAY_DOMAIN: ${GATEWAY_DOMAIN:-:80}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    security_opt:
+      - no-new-privileges:true
+
+  mock_api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: yookassa-demo-mock-api
+    profiles: ["demo"]
+    restart: unless-stopped
+    command: ["uvicorn", "mock_api.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    expose:
+      - "8001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  gateway_data:
+  caddy_data:
+  caddy_config:
