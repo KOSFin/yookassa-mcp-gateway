@@ -1,98 +1,197 @@
-# Программируемый MCP-шлюз для REST API
+# Программируемый MCP-шлюз для REST API (ЮKassa)
 
-Локальный прототип для трека «Интегратор» хакатона ЮKassa. Шлюз строит каталог по OpenAPI и предоставляет его любому клиенту MCP со Streamable HTTP. Демонстрационное API хранит платежи, чеки и статусы возвратов в памяти. Суммы задаются в копейках.
+Динамический MCP-сервер (Streamable HTTP) поверх любой OpenAPI 3.0/3.1 спецификации. Вместо того чтобы отдавать языковой модели десятки тяжёлых схем инструментов в `tools/list`, шлюз предоставляет всего **два метаинструмента**:
 
-## Архитектура
+1. **`search(code)` (Code Mode)** — модель сама пишет короткий Python-код, который выполняется в изолированной песочнице [Pydantic Monty](https://github.com/pydantic/monty) по каталогу операций `tools` и возвращает только нужные названия и фрагменты схем.
+2. **`execute(plan)` (Multi-action Plan)** — модель передаёт декларативный JSON-план цепочки REST-запросов (с подстановкой `$ref`, шаблонами `$template`, циклами `for_each`, условиями `when` и политикой ошибок `on_error`), а сервер сам валидирует и выполняет весь сценарий без промежуточных прогонов через LLM.
 
-- **OpenAPI Compiler** читает YAML или JSON из файла или по HTTP и собирает определения операций в памяти. Имя берётся из `operationId`. Если поле отсутствует, имя строится из HTTP-метода и пути, например `get_payments_payment_id`.
-- **Tool Registry** хранит схемы входа и успешного JSON-ответа, HTTP-метод, путь и расположение параметров. Он валидирует аргументы и выполняет REST-запросы через HTTPX. Адрес задаётся в `REST_BASE_URL`. Поле `servers` из OpenAPI и HTTP-редиректы не влияют на адрес назначения.
-- **`search(code)`** запускает Python в отдельном процессе Pydantic Monty. Переменная `tools` содержит записи с полями `name`, `description`, `input_schema` и `response_schema`. Шлюз возвращает значение последнего выражения в поле `result`. Для поиска действуют лимиты на размер кода (4 КиБ), время исполнения (250 мс), память интерпретатора (16 МиБ) и размер JSON-результата (16 КиБ). Песочнице не передаются доступы к сети, файловой системе, окружению или инструментам исполнения.
-- **`execute(plan)`** выполняет до 20 шагов последовательно. `{"$ref":"step.field"}` подставляет значение из предыдущего ответа. Индексы массивов записываются через точку, например `step.items.0.id`. Один вызов описывается планом из одного шага. В ответ попадают только шаги, указанные в `return`.
-- **CLI-агент** получает через `tools/list` только `search` и `execute`. Он передаёт их модели с поддержкой function calling и пересылает ей результаты вызовов. Лимит составляет восемь раундов Chat Completions.
+При изменении OpenAPI (по HTTP с поддержкой `ETag` / `If-Modified-Since` или в локальном YAML/JSON-файле) фоновый watcher автоматически перекомпилирует каталог и атомарно обновляет его без перезапуска шлюза.
 
-## Запуск
+---
 
-Нужны Python 3.12+ и [uv](https://docs.astral.sh/uv/getting-started/installation/).
+## Архитектура вкратце
 
-```bash
-uv sync --locked --python 3.12
-uv run --locked uvicorn mock_api.main:app --host 127.0.0.1 --port 8001
+```mermaid
+flowchart LR
+    LLM["ИИ-агент / MCP-клиент"] -- "1. search(python)" --> GW["MCP-шлюз (FastMCP)"]
+    LLM -- "2. execute(plan JSON)" --> GW
+    GW -- "Monty sandbox" --> CM["Code Mode (tools)"]
+    GW -- "Plan Engine" --> EX["Multi-Action Executor"]
+    EX -- "HTTPX + Auth + Idempotence-Key" --> API["REST API (Mock / ЮKassa)"]
+    API -. "OpenAPI polling (ETag / SHA-256)" .-> W["CatalogWatcher"]
+    W -- "atomic swap" --> REG["ToolRegistry"]
 ```
 
-Во втором терминале запустите шлюз.
+Подробный разбор всех модулей, диаграммы последовательности и модель безопасности — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).  
+Полный справочник формата JSON-планов для `execute(plan)` — в [docs/PLAN_DSL.md](docs/PLAN_DSL.md).
+
+---
+
+## Быстрый старт: демо в 1 команду (без LLM-ключа)
+
+В репозитории уже подготовлено виртуальное окружение `.venv` со всеми зависимостями (Python 3.12). Для запуска самодостаточного сценария из 6 шагов выполните:
 
 ```bash
-uv run --locked uvicorn gateway.main:app --host 127.0.0.1 --port 8000
+.venv/bin/python -m scripts.demo
+# или через Makefile:
+make demo
 ```
 
-Демо публикует схему по адресу [http://127.0.0.1:8001/openapi.json](http://127.0.0.1:8001/openapi.json). Внешнему MCP-клиенту передайте URL [http://127.0.0.1:8000/mcp](http://127.0.0.1:8000/mcp) и транспорт Streamable HTTP. Для CLI это URL по умолчанию. Настройки `OPENAPI_SOURCE`, `REST_BASE_URL` и `MCP_URL` можно переопределить через окружение.
+Скрипт поднимет демонстрационное платёжное API и MCP-шлюз на локальных портах и проверит:
+1. `tools/list` отдаёт только `['search', 'execute']`, тогда как `/catalog` содержит 7 REST-операций.
+2. Поиск операций по тегам, методам и схемам через `search` в песочнице Monty.
+3. Цепочку вызовов `create_payment → get_receipt → create_refund` со ссылками `$ref` и шаблонами `$template`.
+4. Пакетный и условный план с `for_each`, `$item` и `when` (выгрузка чеков всех успешных платежей + подтверждение `demo-3` по условию `status == "pending"`).
+5. **Автоматическое расширение MCP при изменении OpenAPI**: после активации новых эндпоинтов в демо API (`list_currencies`, `get_payment_summary`) шлюз сам подхватывает их без `POST /reload`.
+6. Компиляцию полной официальной спецификации ЮKassa ([specs/yookassa.yaml](specs/yookassa.yaml)): **36 из 36 операций**, 0 пропусков (с автогенерацией `Idempotence-Key` и поддержкой `deepObject`).
 
-## Демо без LLM
+---
 
-Следующий клиент выводит имена операций, получает схему `get_receipt` и выполняет два связанных REST-вызова. В демонстрационном API уже есть платёж `demo-1`.
+## Запуск сервисов вручную
+
+### 1. Демонстрационный REST API (порт 8001)
 
 ```bash
-uv run --locked python - <<'PY'
-import asyncio
-from fastmcp import Client
-
-async def main():
-    async with Client("http://127.0.0.1:8000/mcp") as client:
-        print([tool.name for tool in await client.list_tools()])
-        result = await client.call_tool(
-            "search", {"code": '[t["name"] for t in tools]'}
-        )
-        print(result.structured_content)
-        result = await client.call_tool(
-            "search",
-            {"code": '[t["input_schema"] for t in tools if t["name"] == "get_receipt"]'},
-        )
-        print(result.structured_content)
-        result = await client.call_tool("execute", {"plan": {
-            "steps": [
-                {"id": "p", "tool": "get_payment", "arguments": {"payment_id": "demo-1"}},
-                {"id": "r", "tool": "get_receipt", "arguments": {"receipt_id": {"$ref": "p.receipt_id"}}},
-            ],
-            "return": ["r"],
-        }})
-        print(result.structured_content)
-
-asyncio.run(main())
-PY
+.venv/bin/uvicorn mock_api.main:app --host 127.0.0.1 --port 8001
+# или: make run-mock
 ```
 
-Последний вывод содержит только чек `receipt-1` на 15 000 копеек.
+Демо API хранит данные в памяти (предустановлены платежи `demo-1`, `demo-2`, `demo-3` и чеки `receipt-1..3`, суммы в копейках) и публикует OpenAPI на `http://127.0.0.1:8001/openapi.json`.
 
-## Демо с LLM
+### 2. MCP-шлюз (порт 8000)
 
-Скопируйте `.env.example` в `.env` и заполните `LLM_BASE_URL`, `LLM_API_KEY` и `LLM_MODEL` своими настройками провайдера.
+Во втором терминале:
 
 ```bash
-uv run --locked --env-file .env python -m agent.main +  'Нужен кассовый чек (receipt) по тестовому платежу demo-1. Через search найди схемы чтения платежа и чека. Через execute получи сам чек из API, подставив его идентификатор из записи платежа через объект {"$ref":"step.field"}. Покажи номер чека и сумму в копейках.'
-uv run --locked --env-file .env python -m agent.main +  'Через search получи схему операции создания платежа. Вызови функцию execute, чтобы создать тестовый платёж на 4200 копеек с описанием «Проверка CLI». Покажи номер чека из результата API.'
+.venv/bin/uvicorn gateway.main:app --host 127.0.0.1 --port 8000
+# или: make run-gateway
 ```
 
-Эти два запроса проверены с локальной Qwen3-4B-Instruct-2507 через OpenAI-compatible API llama.cpp. Модель сама подобрала операции из каталога. Первый запрос вернул `receipt-1` на 15 000 копеек, второй создал один платёж и вернул его номер чека. С более короткими запросами эта модель иногда выбирала неверный инструмент или завершала работу до вызова API.
+Полезные эндпоинты шлюза:
+- `http://127.0.0.1:8000/mcp` — Streamable HTTP точка подключения для любого MCP-клиента.
+- `GET http://127.0.0.1:8000/health` — состояние шлюза, хэш OpenAPI, счётчик обновлений, интервал опроса и ошибки.
+- `GET http://127.0.0.1:8000/catalog` — компактный список скомпилированных операций (`name`, `method`, `path`, `tags`, `required_args`).
+- `POST http://127.0.0.1:8000/reload` — принудительная перекомпиляция каталога.
 
-## Обновление каталога
+### 3. Проверка автоматического расширения MCP вживую
 
-Добавьте маршрут в демонстрационное API и обновите приложение на порту 8001. Затем отправьте запрос на перезагрузку каталога.
+При запущенных `mock_api` (8001) и `gateway` (8000):
 
 ```bash
-curl -fsS -X POST http://127.0.0.1:8000/reload
+# Посмотреть текущий каталог (7 операций)
+curl -fsS http://127.0.0.1:8000/catalog | .venv/bin/python -m json.tool
+
+# Включить 2 новых маршрута на демо API (/currencies и /stats/summary)
+curl -fsS -X POST http://127.0.0.1:8001/_demo/enable-extra-routes
+
+# Подождать до 5 секунд (OPENAPI_POLL_INTERVAL=5) и проверить снова — станет 9 операций!
+curl -fsS http://127.0.0.1:8000/health | .venv/bin/python -m json.tool
 ```
 
-Новая операция появится в результатах `search` и сможет выполняться через `execute` без перезапуска шлюза. Ответ на перезагрузку содержит количество инструментов и причины пропуска операций. При ошибке загрузки или компиляции сохраняется предыдущий каталог. Планы, начатые до успешной замены, продолжают использовать прежние определения.
+---
 
-## Проверки и границы MVP
+## Запуск со спецификацией ЮKassa (36/36 операций)
+
+Чтобы поднять шлюз с официальной спецификацией `specs/yookassa.yaml`:
 
 ```bash
-uv run --locked pytest -q
-uv run --locked pytest -q tests/test_compiler.py -k yookassa
+OPENAPI_SOURCE=specs/yookassa.yaml \
+REST_BASE_URL=http://127.0.0.1:8001 \
+.venv/bin/uvicorn gateway.main:app --host 127.0.0.1 --port 8000
+# или: make run-yookassa
 ```
 
-- **ЮKassa.** Локальный файл `specs/yookassa.yaml` содержит 36 операций OpenAPI 3.0.2. Компилятор собрал 21 инструмент. Четырнадцать операций требуют заголовок `Idempotence-Key`, ещё одна использует сериализацию `deepObject`. Эти операции пропущены с диагностикой. Тест использует файл локально и блокирует сетевые обращения.
-- **OpenAPI.** Поддерживаются 3.0 и 3.1, локальные `$ref`, скалярные path-параметры, form query со скалярными значениями или массивами скаляров и тела `application/json` в аргументе `body`. Схема первого доступного успешного JSON-ответа используется для обнаружения. Обязательные header/cookie-параметры, специальные стили сериализации и внешние ссылки не поддерживаются.
-- **Выполнение.** Шаги останавливаются на первой ошибке. Успешные предыдущие вызовы сохраняют свои эффекты. Приложения рассчитаны на запуск локально, `/reload` доступен по HTTP без отдельной авторизации.
-- **CLI.** Одинаковые вызовы в одном ответе модели исполняются один раз. Для повторов между ответами модели или между запусками CLI отдельной идемпотентности нет.
-- **Конкурсная версия.** Здесь реализован REST-адаптер и ручная замена каталога. Подключение официального MCP ЮKassa и автоматическое обновление каталога остаются задачами следующего этапа. Официальный MCP использует Streamable HTTP и отдельный токен. Для конкурсной версии это отдельный источник операций наряду с REST. [Требования трека](https://promo.yookassa.ru/mcphackaton) · [Настройка MCP ЮKassa](https://yookassa.ru/developers/payment-acceptance/integration-scenarios/mcp-server/configuration) · [OpenAPI ЮKassa](https://yookassa.ru/developers/using-api/openapi-specification)
+Для подключения к реальному стенду ЮKassa задаются `REST_BASE_URL=https://api.yookassa.ru/v3` и учётные данные `REST_BASIC_AUTH_USER` / `REST_BASIC_AUTH_PASSWORD` (или `REST_BEARER_TOKEN`) в `.env` — они инжектируются шлюзом на уровне HTTP-заголовков и никогда не попадают в контекст LLM.
+
+---
+
+## Запуск CLI-агента с LLM
+
+Скопируйте `.env.example` в `.env` и заполните `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (поддерживается любой OpenAI-compatible провайдер, включая локальные `llama.cpp` / `vLLM` / `Ollama`).
+
+### Одиночный запрос (с подробным логом шагов `-v`)
+
+```bash
+.venv/bin/python -m agent.main -v \
+  'Найди через search схемы чтения платежа и чека, затем через execute получи чек по платежу demo-1 и выведи номер и сумму.'
+```
+
+```bash
+.venv/bin/python -m agent.main -v \
+  'Создай тестовый платёж на 4200 копеек с описанием "Проверка CLI" и покажи ID платежа и номер чека.'
+```
+
+### Интерактивный режим (REPL)
+
+```bash
+.venv/bin/python -m agent.main -i -v
+```
+
+Флаги CLI:
+- `-v, --verbose` — вывод в `stderr` каждого раунда LLM, сгенерированного кода `search` / JSON-плана `execute` и ответа MCP.
+- `-i, --interactive` — интерактивная сессия с сохранением истории диалога (выход: `exit` или `quit`).
+- `--mcp-url URL` — переопределение адреса MCP-сервера (по умолчанию из `MCP_URL` или `http://127.0.0.1:8000/mcp`).
+- `--max-rounds N` — лимит раундов LLM за один запрос (по умолчанию `10`).
+
+---
+
+## Переменные окружения
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `OPENAPI_SOURCE` | `http://127.0.0.1:8001/openapi.json` | URL (`http/https`) или путь к локальному YAML/JSON-файлу OpenAPI |
+| `REST_BASE_URL` | `http://127.0.0.1:8001` | Базовый URL целевого REST API (блокирует редиректы и подмену `servers`) |
+| `OPENAPI_POLL_INTERVAL` | `5.0` | Интервал фоновой проверки OpenAPI в секундах (`0` — отключить опрос) |
+| `HTTP_TIMEOUT_SECS` | `10.0` | Таймаут HTTP-запросов шлюза к OpenAPI и REST API |
+| `REST_BASIC_AUTH_USER` | — | Логин Basic Auth (например, `shopId` ЮKassa) |
+| `REST_BASIC_AUTH_PASSWORD` | — | Пароль Basic Auth (секретный ключ ЮKassa) |
+| `REST_BEARER_TOKEN` | — | Bearer-токен (приоритетнее Basic Auth, если заданы оба) |
+| `MCP_URL` | `http://127.0.0.1:8000/mcp` | URL MCP-шлюза для CLI-агента |
+| `LLM_BASE_URL` | — | Base URL OpenAI-compatible API |
+| `LLM_API_KEY` | — | Ключ API провайдера LLM |
+| `LLM_MODEL` | — | Имя модели (например, `gpt-4o-mini`, `qwen3-4b` и т. д.) |
+
+---
+
+## Тестирование
+
+```bash
+.venv/bin/pytest -v
+# или: make test
+```
+
+Набор тестов проверяет:
+- компиляцию всех 36/36 операций `specs/yookassa.yaml`, валидацию JSON Schema, блокировку опасных заголовков и работу с `ETag` (`tests/test_compiler.py`);
+- сериализацию `path` / `query` / `deepObject` / `header`, автогенерацию `Idempotence-Key`, защиту от SSRF/редиректов и инъекцию авторизации (`tests/test_registry.py`);
+- поиск по метаданным и лимиты песочницы Monty (`tests/test_codemode.py`);
+- декларативный процессор планов (`$ref`, `default`, `$template`, `for_each`/`$item`, `when`, `on_error`, лимиты вызовов) (`tests/test_executor.py`);
+- сквозную работу по Streamable HTTP, `/health`, `/catalog`, автоматическое обновление при изменении HTTP OpenAPI и локального YAML-файла, а также агентный цикл (`tests/test_gateway.py`).
+
+---
+
+## Структура проекта
+
+```text
+yookassa/
+├── gateway/
+│   ├── config.py        # Конфигурация из окружения и заголовки авторизации
+│   ├── compiler.py      # Парсинг OpenAPI 3.0/3.1 и компиляция операций в память
+│   ├── watcher.py       # CatalogManager и фоновый polling OpenAPI (ETag / SHA-256)
+│   ├── registry.py      # Валидация аргументов и выполнение REST-запросов (HTTPX)
+│   ├── codemode.py      # Песочница Pydantic Monty для search(code)
+│   ├── executor.py      # Процессор многошаговых JSON-планов execute(plan)
+│   └── main.py          # FastMCP (Streamable HTTP) + /health, /catalog, /reload
+├── mock_api/
+│   └── main.py          # Локальный платёжный FastAPI с динамическими демо-маршрутами
+├── agent/
+│   └── main.py          # CLI-агент (OpenAI-compatible + MCP Client, REPL, --verbose)
+├── scripts/
+│   └── demo.py          # Самодостаточная демонстрация всех возможностей без LLM
+├── specs/
+│   └── yookassa.yaml    # Официальная OpenAPI-спецификация ЮKassa (36 операций)
+├── docs/
+│   ├── ARCHITECTURE.md  # Подробная архитектура, диаграммы и безопасность
+│   └── PLAN_DSL.md      # Справочник конфигурации планов execute(plan)
+├── tests/               # Модульные и интеграционные тесты (pytest)
+├── Makefile             # Удобные команды запуска и проверки
+```
