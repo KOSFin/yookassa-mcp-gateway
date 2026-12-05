@@ -344,10 +344,12 @@ def test_sqlite_persistence_across_restart_and_no_plaintext_token():
                     rest_base_url=api_url,
                     poll_interval_secs=0,
                     data_dir=data_dir,
+                    admin_api_key="test-admin",
+                    agent_tokens="test-admin-agent=admin",
                 )
 
                 # Phase 1: create agent, enable HITL, queue an approval, install pack & deliver webhook
-                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http, Client(gw_url + "/mcp") as mcp:
+                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient(headers={"X-Admin-Key": "test-admin"}) as http, Client(gw_url + "/mcp", auth="test-admin-agent") as mcp:
                     created = (
                         await http.post(gw_url + "/agents", json={"name": "persisted-support", "role": "support"})
                     ).raise_for_status().json()
@@ -395,7 +397,7 @@ def test_sqlite_persistence_across_restart_and_no_plaintext_token():
                 conn.close()
 
                 # Phase 2: fresh gateway process reusing same DATA_DIR
-                async with serve(create_gateway(config=cfg)) as gw_url2, httpx.AsyncClient() as http2:
+                async with serve(create_gateway(config=cfg)) as gw_url2, httpx.AsyncClient(headers={"X-Admin-Key": "test-admin"}) as http2:
                     auth_st = (await http2.get(gw_url2 + "/auth/status")).raise_for_status().json()
                     assert auth_st["persistence_enabled"] is True
 
@@ -490,7 +492,7 @@ def test_admin_auth_webhook_security_rate_limit_and_headers():
                 assert r_ok.json()["matched_rules"] == 1
 
                 # Rate limiting on /api/search for a clean client IP (rpm=5)
-                rl_hdrs = {"X-Admin-Key": "adm-secret-999", "X-Forwarded-For": "10.99.99.99"}
+                rl_hdrs = {"X-Admin-Key": "adm-secret-999", "X-Forwarded-For": "203.0.113.39"}
                 for _ in range(5):
                     assert (await http.post(gw_url + "/api/search", headers=rl_hdrs, json={})).status_code == 200
                 limited = await http.post(gw_url + "/api/search", headers=rl_hdrs, json={})
@@ -612,8 +614,9 @@ def test_custom_roles_per_key_scopes_and_account_isolation():
                     rest_base_url=api_url,
                     poll_interval_secs=0,
                     data_dir=tmpdir,
+                    admin_api_key="test-admin",
                 )
-                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http:
+                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient(headers={"X-Admin-Key": "test-admin"}) as http:
                     # 1. Create custom role `cashier`
                     role_res = (
                         await http.post(
@@ -729,8 +732,10 @@ def test_dynamic_openapi_overlay_and_full_admin_reset():
                     rest_base_url=api_url,
                     poll_interval_secs=0,
                     data_dir=tmpdir,
+                    admin_api_key="test-admin",
+                    agent_tokens="test-admin-agent=admin",
                 )
-                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http, Client(gw_url + "/mcp") as mcp:
+                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient(headers={"X-Admin-Key": "test-admin"}) as http, Client(gw_url + "/mcp", auth="test-admin-agent") as mcp:
                     # 1. Dynamically add an OpenAPI operation through overlay
                     ov = (
                         await http.post(
@@ -770,17 +775,17 @@ def test_dynamic_openapi_overlay_and_full_admin_reset():
 
                     assert (await http.get(gw_url + "/openapi/custom")).raise_for_status().json()["items"] == []
                     assert (await http.get(gw_url + "/actions")).raise_for_status().json()["count"] == 0
-                    assert (await http.get(gw_url + "/agents")).raise_for_status().json()["agents"] == []
+                    assert [agent["id"] for agent in (await http.get(gw_url + "/agents")).json()["agents"]] == ["env_1"]
                     assert [r["name"] for r in (await http.get(gw_url + "/roles")).raise_for_status().json()["roles"]] == ["admin", "support", "analyst"]
                     assert (await http.get(gw_url + "/webhooks/rules")).raise_for_status().json()["rules"] == []
                     assert (await http.get(gw_url + "/approvals")).raise_for_status().json()["approvals"] == []
                     assert (await http.get(gw_url + "/metrics")).raise_for_status().json()["totals"]["total_mcp_calls"] == 0
 
                 # 4. Restart gateway on same DATA_DIR -> confirm reset persisted in SQLite & disk
-                async with serve(create_gateway(config=cfg)) as gw_url2, httpx.AsyncClient() as http2:
+                async with serve(create_gateway(config=cfg)) as gw_url2, httpx.AsyncClient(headers={"X-Admin-Key": "test-admin"}) as http2:
                     assert (await http2.get(gw_url2 + "/openapi/custom")).raise_for_status().json()["items"] == []
                     assert (await http2.get(gw_url2 + "/actions")).raise_for_status().json()["count"] == 0
-                    assert (await http2.get(gw_url2 + "/agents")).raise_for_status().json()["agents"] == []
+                    assert [agent["id"] for agent in (await http2.get(gw_url2 + "/agents")).json()["agents"]] == ["env_1"]
                     assert len((await http2.get(gw_url2 + "/roles")).raise_for_status().json()["roles"]) == 3
 
     asyncio.run(check())
@@ -826,7 +831,7 @@ def test_passwordless_accounts_isolated_metrics_same_name_actions_and_admin_pane
                         save_res = (
                             await http.post(
                                 gw_url + "/api/actions",
-                                headers={"X-Account-Id": acc_id},
+                                headers={**adm_hdrs, "X-Account-Id": acc_id},
                                 json={
                                     "name": "shared_macro",
                                     "description": marker_desc,
