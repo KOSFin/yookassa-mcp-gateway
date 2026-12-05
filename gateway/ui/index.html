@@ -6,7 +6,7 @@
   <title>YooGate — Личный кабинет MCP-шлюза для ЮKassa</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Martian+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/assets/styles.css" />
 </head>
 <body>
@@ -20,10 +20,11 @@
           <line x1="4" y1="17" x2="20" y2="17" />
         </svg>
       </button>
-      <a href="#home" class="brand-lockup" data-nav="home">
-        <svg class="brand-mark" viewBox="0 0 34 24" width="28" height="20" fill="none" aria-hidden="true">
-          <path d="M5.8 4.2L9.7 19.8" stroke="#0070F0" stroke-width="4.2" stroke-linecap="round" />
-          <circle cx="21.2" cy="12" r="7.4" stroke="#0070F0" stroke-width="4.2" />
+      <a href="#home" class="brand-lockup" data-nav="home" title="YooGate для MCP ЮKassa">
+        <svg class="brand-mark" viewBox="0 0 28 28" width="26" height="26" fill="none" aria-hidden="true">
+          <rect width="28" height="28" rx="7" fill="#0A2540" />
+          <path d="M8.6 8l5.4 6.4L19.4 8" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M14 14.4V20.4" stroke="#5CB8FF" stroke-width="2.6" stroke-linecap="round" />
         </svg>
         <span class="brand-name">YooGate</span>
       </a>
@@ -41,9 +42,10 @@
     <aside class="sidebar" id="sidebar" aria-label="Навигация кабинета">
       <div class="sidebar-head">
         <a href="#home" class="brand-lockup sidebar-brand" data-nav="home" title="YooGate для MCP ЮKassa">
-          <svg class="brand-mark" viewBox="0 0 34 24" width="30" height="21" fill="none" aria-hidden="true">
-            <path d="M5.8 4.2L9.7 19.8" stroke="#0070F0" stroke-width="4.2" stroke-linecap="round" />
-            <circle cx="21.2" cy="12" r="7.4" stroke="#0070F0" stroke-width="4.2" />
+          <svg class="brand-mark" viewBox="0 0 28 28" width="28" height="28" fill="none" aria-hidden="true">
+            <rect width="28" height="28" rx="7" fill="#0A2540" />
+            <path d="M8.6 8l5.4 6.4L19.4 8" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M14 14.4V20.4" stroke="#5CB8FF" stroke-width="2.6" stroke-linecap="round" />
           </svg>
           <span class="brand-text">
             <span class="brand-name">YooGate</span>
@@ -221,7 +223,7 @@
           <div class="notice-banner notice-banner--test" id="home-test-banner">
             <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
             <div class="notice-body">
-              <div class="notice-title">Это тестовый стенд для ЮKassa MCP</div>
+              <div class="notice-title">Это тестовый стенд YooGate для MCP ЮKassa</div>
               <p class="notice-text">Можно проверить 1-клик демо, репетицию возвратов через Dry-Run и подключить AI-клиент без риска реальных списаний. Ключи магазина остаются на сервере.</p>
               <a href="#connect" class="notice-link-amber" data-nav="connect">Перейти к подключению</a>
             </div>
@@ -272,7 +274,7 @@
 
             <div class="flat-panel flat-panel--tinted">
               <div class="compare-head">
-                <span class="compare-label">Контекст на 1 ход LLM</span>
+                <span class="compare-label">Объём схем на 1 ход LLM</span>
                 <span class="compare-delta tabular" id="hero-compare-pct">−98,3%</span>
               </div>
               <div class="compare-row">
@@ -293,7 +295,7 @@
                   <div class="compare-bar compare-bar--brand" id="hero-gw-bar" style="width: 3%"></div>
                 </div>
               </div>
-              <p class="compare-foot tabular" id="hero-saved-foot">Экономия 100 374 ток. на каждом шаге агента</p>
+              <p class="compare-foot tabular" id="hero-saved-foot">98,3% экономии · 100 374 ток. на каждом ходе агента</p>
             </div>
           </div>
 
@@ -326,12 +328,9 @@
           <!-- 3 Flat KPI Columns separated by crisp borders -->
           <div class="kpi-strip">
             <div class="kpi-item">
-              <div class="kpi-label">Экономия на 1 ход LLM</div>
-              <div class="kpi-value tabular" id="kpi-savings-pct">−98,3%</div>
-              <div class="kpi-sub tabular" id="kpi-savings-sub">1 692 вместо 102 066 ток.</div>
-              <div class="kpi-bar-track">
-                <div class="kpi-bar-fill" id="kpi-savings-bar" style="width: 98.3%"></div>
-              </div>
+              <div class="kpi-label">Сэкономлено за сессию</div>
+              <div class="kpi-value tabular" id="kpi-session-saved">0 ток.</div>
+              <div class="kpi-sub tabular" id="kpi-session-sub">0 раундов LLM без полного каталога схем</div>
             </div>
 
             <div class="kpi-item">
@@ -372,12 +371,12 @@
               <label class="field-label" for="home-mcp-url">Адрес MCP-сервера</label>
               <div class="copy-input-row">
                 <input type="text" id="home-mcp-url" class="input mono-input" readonly value="https://yookassa.ruka.me/mcp" />
-                <button type="button" class="btn btn-secondary" data-action="copy-mcp-url">Копировать</button>
+                <button type="button" class="btn btn-secondary" data-action="copy-mcp-url">Скопировать</button>
               </div>
               <div class="kv-list">
                 <div class="kv-row">
-                  <span class="kv-key">Экономия за сессию</span>
-                  <span class="kv-val tabular" id="home-session-saved">0 ток.</span>
+                  <span class="kv-key">Ключи ЮKassa</span>
+                  <span class="kv-val">Только на сервере</span>
                 </div>
                 <div class="kv-row">
                   <span class="kv-key">Активный магазин</span>
@@ -496,13 +495,14 @@
               <div class="policy-threshold-field">
                 <label class="field-label" for="policy-threshold-rub">Порог суммы</label>
                 <div class="input-money-wrap">
-                  <input type="number" id="policy-threshold-rub" class="input tabular" min="0" step="10" value="1000" />
+                  <input type="number" id="policy-threshold-rub" class="input tabular" min="0" step="any" inputmode="decimal" value="1000" required aria-describedby="policy-threshold-hint" />
                   <span class="input-money-unit" aria-hidden="true">₽</span>
                 </div>
               </div>
 
               <button type="submit" class="btn btn-primary">Сохранить</button>
             </form>
+            <p class="field-hint" id="policy-threshold-hint">Порог в рублях, можно с копейками (например, 999,50). Пустое значение не сохраняется.</p>
 
             <div class="notice-banner notice-banner--test" id="policy-auth-notice" hidden>
               <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
@@ -761,7 +761,7 @@
                 <div class="field">
                   <label class="field-label" for="agent-max-rub">Лимит операции</label>
                   <div class="input-money-wrap">
-                    <input type="number" id="agent-max-rub" class="input tabular" min="0" step="10" placeholder="Как у роли" />
+                    <input type="number" id="agent-max-rub" class="input tabular" min="0" step="any" inputmode="decimal" placeholder="Как у роли" />
                     <span class="input-money-unit" aria-hidden="true">₽</span>
                   </div>
                 </div>
@@ -791,7 +791,7 @@
               </div>
               <div class="copy-input-row">
                 <input type="text" id="token-reveal-value" class="input mono-input" readonly />
-                <button type="button" class="btn btn-primary btn-sm" data-action="copy-issued-token">Скопировать токен</button>
+                <button type="button" class="btn btn-primary btn-sm" data-action="copy-issued-token">Скопировать</button>
               </div>
             </div>
 
@@ -813,7 +813,7 @@
                 <div class="field">
                   <label class="field-label" for="role-max-rub">Лимит (пусто = без лимита)</label>
                   <div class="input-money-wrap">
-                    <input type="number" id="role-max-rub" class="input tabular" min="0" step="10" placeholder="500" />
+                    <input type="number" id="role-max-rub" class="input tabular" min="0" step="any" inputmode="decimal" placeholder="500" />
                     <span class="input-money-unit" aria-hidden="true">₽</span>
                   </div>
                 </div>
@@ -937,9 +937,10 @@
                 <h2 class="section-heading">Выполнение (execute)</h2>
                 <div>
                   <label class="sr-only" for="sb-role">Роль</label>
-                  <select id="sb-role" class="select select-sm"></select>
+                  <select id="sb-role" class="select select-sm" aria-describedby="sb-role-note"></select>
                 </div>
               </div>
+              <p class="field-hint" id="sb-role-note">Сервер применяет роль из Bearer-токена агента.</p>
 
               <div class="preset-chips" id="sandbox-execute-presets">
                 <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="mcp_payments">Платежи (MCP)</button>
@@ -953,7 +954,7 @@
                   <label class="field-label" for="sandbox-plan-input">План в Plan DSL (JSON)</label>
                   <span class="muted-meta">Обязательно поле <code>return</code></span>
                 </div>
-                <textarea id="sandbox-plan-input" class="textarea mono-input" rows="16"></textarea>
+                <textarea id="sandbox-plan-input" class="textarea mono-input code-textarea" rows="16" wrap="off" spellcheck="false"></textarea>
               </div>
 
               <div class="action-row">
@@ -987,7 +988,7 @@
             <h2 class="section-heading">Адрес приёма уведомлений</h2>
             <div class="copy-input-row">
               <input type="text" id="webhook-endpoint-url" class="input mono-input" readonly value="https://yookassa.ruka.me/webhooks/yookassa" />
-              <button type="button" class="btn btn-secondary" data-action="copy-webhook-url">Копировать</button>
+              <button type="button" class="btn btn-secondary" data-action="copy-webhook-url">Скопировать</button>
             </div>
             <div class="webhook-security-row" id="webhook-security-status">
               <span>Проверка источника: загрузка...</span>
@@ -1038,10 +1039,18 @@
           <div class="split-2">
             <div class="section-block">
               <h2 class="section-heading">Симулятор события</h2>
+              <p class="field-hint">Безопасно: запрос идёт в <code>POST /webhooks/simulate</code>, а не на боевой <code>/webhooks/yookassa</code>. Все подходящие правила выполняются только в режиме dry_run, без списаний и без обхода проверки CIDR. Нужен ключ администратора.</p>
+              <div class="notice-banner notice-banner--test" id="wh-sim-auth-notice" hidden>
+                <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
+                <div class="notice-body">
+                  <div class="notice-text">Симулятор вебхуков доступен только администратору (X-Admin-Key).</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" data-action="open-settings">Войти как админ</button>
+              </div>
               <form id="webhook-sim-form" class="form-stack">
                 <div class="field">
                   <label class="field-label" for="wh-sim-payload">Payload уведомления (JSON)</label>
-                  <textarea id="wh-sim-payload" class="textarea mono-input" rows="7">{
+                  <textarea id="wh-sim-payload" class="textarea mono-input code-textarea" rows="7" wrap="off" spellcheck="false">{
   "type": "notification",
   "event": "payment.succeeded",
   "object": {
@@ -1052,7 +1061,7 @@
 }</textarea>
                 </div>
                 <div class="action-row">
-                  <button type="submit" class="btn btn-primary">Отправить тест</button>
+                  <button type="submit" class="btn btn-primary">Симулировать (dry_run)</button>
                 </div>
               </form>
               <pre class="code-pre" id="wh-sim-output" hidden></pre>
@@ -1141,7 +1150,8 @@
       <footer class="lk-footer">
         <div class="lk-footer-left">
           <div class="lk-footer-brand">YooGate MCP · Команда pencil</div>
-          <div class="lk-footer-meta">Проект хакатона для ЮKassa MCP · MIT</div>
+          <div class="lk-footer-meta">YooGate для MCP ЮKassa · MIT</div>
+          <div class="lk-footer-meta lk-footer-disclaimer">Независимый проект команды pencil для хакатона ЮKassa MCP · не является официальным сервисом ООО НКО «ЮМани».</div>
         </div>
         <div class="lk-footer-right">
           <div class="lk-footer-heading">Полезные ссылки</div>
@@ -1149,7 +1159,7 @@
             <a href="/skill" download="SKILL.md">SKILL.md</a>
             <a href="https://github.com/KOSFin/yookassa-mcp-gateway" target="_blank" rel="noopener noreferrer">GitHub</a>
             <a href="/ready" target="_blank" rel="noopener noreferrer">/ready</a>
-            <a href="/mcp" target="_blank" rel="noopener noreferrer">/mcp</a>
+            <a href="#connect" data-nav="connect">Подключение MCP</a>
           </div>
         </div>
       </footer>
@@ -1272,7 +1282,7 @@
         <div class="glossary-list">
           <div class="glossary-item">
             <strong>Official MCP и REST API v3</strong>
-            <p>Шлюз объединяет 9 инструментов официального MCP ЮKassa и 36 операций REST API v3 за тремя метаинструментами (search, execute, save_action), сокращая объём контекста LLM на 98%.</p>
+            <p>Шлюз объединяет 9 инструментов официального MCP ЮKassa и 36 операций REST API v3 за тремя метаинструментами (search, execute, save_action), сокращая объём схем в контексте LLM на 98,3% (102 066 → 1 692 ток. на ход).</p>
           </div>
           <div class="glossary-item">
             <strong>OpenAPI и Overlay</strong>

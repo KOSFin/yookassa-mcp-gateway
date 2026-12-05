@@ -98,7 +98,9 @@
     drawerContext: null,
     drawerTab: 'overview',
     dashboardFallback: false,
-    lastIssuedTokens: new Map()
+    lastIssuedTokens: new Map(),
+    refreshSeq: 0,
+    pollPausedUntil: 0
   };
 
   const $ = (id) => document.getElementById(id);
@@ -124,6 +126,15 @@
     return n.toFixed(1).replace('.', ',') + '%';
   }
 
+  function pluralRu(n, forms) {
+    const abs = Math.abs(Math.trunc(Number(n) || 0));
+    const mod10 = abs % 10;
+    const mod100 = abs % 100;
+    if (mod10 === 1 && mod100 !== 11) return forms[0];
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
+    return forms[2];
+  }
+
   function formatKB(bytes) {
     const b = Number(bytes) || 0;
     const kb = b / 1024;
@@ -138,6 +149,55 @@
     const parts = (hasFraction ? val.toFixed(2) : Math.round(val).toString()).split('.');
     parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
     return `${parts.join(',')}\u00A0₽`;
+  }
+
+  function formatRubInputValue(minor) {
+    const n = Number(minor);
+    if (!Number.isFinite(n)) return '';
+    const rub = n / 100;
+    return Number.isInteger(rub) ? String(rub) : rub.toFixed(2);
+  }
+
+  /**
+   * Parse a ruble amount typed by the operator. Returns { ok, minor, error }.
+   * Blank / whitespace input is NEVER coerced to 0: it is either null (allowEmpty) or an error.
+   */
+  function parseRubInput(rawValue, { allowEmpty = false } = {}) {
+    const raw = String(rawValue ?? '').trim().replace(',', '.');
+    if (raw === '') {
+      return allowEmpty ? { ok: true, minor: null } : { ok: false, error: 'Укажите сумму в рублях' };
+    }
+    const val = Number(raw);
+    if (!Number.isFinite(val) || val < 0) {
+      return { ok: false, error: 'Сумма должна быть неотрицательным числом' };
+    }
+    return { ok: true, minor: Math.round(val * 100) };
+  }
+
+  function validateRubField(input, opts) {
+    if (!input) return { ok: true, minor: null };
+    const parsed = parseRubInput(input.value, opts);
+    input.setCustomValidity(parsed.ok ? '' : parsed.error);
+    input.setAttribute('aria-invalid', parsed.ok ? 'false' : 'true');
+    if (!parsed.ok) {
+      input.reportValidity();
+      input.focus();
+      showToast(parsed.error, 'error');
+    }
+    return parsed;
+  }
+
+  /** Typographic polish for server-provided trace / risk strings. */
+  function prettyText(value) {
+    return String(value ?? '')
+      .replace(/\s*->\s*/g, ' → ')
+      .replace(/>=/g, '≥')
+      .replace(/<=/g, '≤');
+  }
+
+  /** Normalise lowercase brand mentions in upstream MCP descriptions. */
+  function normalizeBrand(value) {
+    return String(value ?? '').replace(/\byookassa\b(?![./_-])/g, 'ЮKassa');
   }
 
   function formatTime(iso) {
@@ -233,7 +293,59 @@
         data = { raw: text };
       }
     }
-    return { ok: resp.ok, status: resp.status, data };
+    const retryAfterRaw = resp.headers.get('Retry-After');
+    const retryAfter = retryAfterRaw !== null && Number.isFinite(Number(retryAfterRaw))
+      ? Math.max(1, Math.ceil(Number(retryAfterRaw)))
+      : null;
+    if (resp.status === 429) pausePolling(retryAfter);
+    return { ok: resp.ok, status: resp.status, data, retryAfter };
+  }
+
+  /** Respect 429 Retry-After: silent auto-refresh stays paused until it expires. */
+  function pausePolling(retryAfterSec) {
+    const secs = Number.isFinite(Number(retryAfterSec)) && Number(retryAfterSec) > 0 ? Number(retryAfterSec) : 30;
+    state.pollPausedUntil = Math.max(state.pollPausedUntil, Date.now() + secs * 1000);
+  }
+
+  /** Human-readable, honest error text for a failed apiFetch result. */
+  function describeHttpError(res, fallbackMsg = 'Ошибка запроса') {
+    const serverMsg = res && res.data && typeof res.data.error === 'string' ? res.data.error : '';
+    if (!res) return fallbackMsg;
+    if (res.status === 429) {
+      const wait = res.retryAfter || 30;
+      return `Слишком много запросов. Повторите через ${wait} с.`;
+    }
+    if (res.status === 401) return serverMsg || 'Требуется ключ администратора';
+    if (res.status === 403) return serverMsg || 'Доступ запрещён для текущего ключа';
+    if (res.status >= 500) return `Сервер временно недоступен (HTTP ${res.status})`;
+    return serverMsg || `${fallbackMsg} (HTTP ${res.status})`;
+  }
+
+  function clearIssuedTokens(agentId = null) {
+    if (agentId) {
+      state.lastIssuedTokens.delete(agentId);
+      if (state.connectAgentId === agentId) state.connectAgentId = '';
+    } else {
+      state.lastIssuedTokens.clear();
+      state.connectAgentId = '';
+    }
+    const banner = $('token-reveal-banner');
+    const value = $('token-reveal-value');
+    if (banner) banner.hidden = true;
+    if (value) value.value = '';
+  }
+
+  async function switchAccount(accountId) {
+    if (!accountId || accountId === state.accountId) return;
+    state.accountId = accountId;
+    clearIssuedTokens();
+    state.approvals = [];
+    state.actions = [];
+    state.agents = [];
+    state.events = [];
+    state.mappingByName = new Map();
+    state.mappingSpecHash = null;
+    await refreshDashboard();
   }
 
   function resolveToolName(candidates) {
@@ -384,34 +496,44 @@
      ========================================================= */
 
   async function refreshDashboard(silent = false) {
-    const accQuery = state.accountId ? `?account_id=${encodeURIComponent(state.accountId)}` : '';
+    if (silent && Date.now() < state.pollPausedUntil) return;
+    // Monotonic sequence: a late response for an older request / another account never wins.
+    const seq = ++state.refreshSeq;
+    const reqAccount = state.accountId;
+    const isCurrent = () => seq === state.refreshSeq && reqAccount === state.accountId;
+    const accQuery = reqAccount ? `?account_id=${encodeURIComponent(reqAccount)}` : '';
     if (!state.dashboardFallback) {
       const res = await apiFetch(`/api/dashboard${accQuery}`);
+      if (!isCurrent()) return;
       if (res.ok && res.data) {
         applyDashboardPayload(res.data);
-        await hydrateActiveView(true);
+        await hydrateActiveView(true, isCurrent);
+        if (!isCurrent()) return;
         renderAll();
         return;
       }
       if (res.status === 404 || res.status === 405) {
         state.dashboardFallback = true;
-      } else if (!silent && res.data && res.data.error) {
-        showToast(res.data.error, 'error');
+      } else {
+        if (!silent) showToast(describeHttpError(res, 'Не удалось обновить данные'), 'error');
         return;
       }
     }
 
-    await refreshFallback();
-    await hydrateActiveView(true);
+    await refreshFallback(isCurrent);
+    if (!isCurrent()) return;
+    await hydrateActiveView(true, isCurrent);
+    if (!isCurrent()) return;
     renderAll();
   }
 
-  async function refreshFallback() {
+  async function refreshFallback(isCurrent = () => true) {
     const [h, m, c] = await Promise.all([
       apiFetch('/health'),
       apiFetch(`/metrics?account_id=${encodeURIComponent(state.accountId)}`),
       apiFetch('/catalog')
     ]);
+    if (!isCurrent()) return;
     if (h.ok && h.data) {
       state.health = h.data;
       state.demoMode = Boolean(h.data.demo_mode);
@@ -457,41 +579,53 @@
     }
   }
 
-  async function hydrateActiveView(silent = false) {
+  async function hydrateActiveView(silent = false, isCurrent = () => true) {
+    const accountId = state.accountId;
+    const fresh = () => isCurrent() && accountId === state.accountId;
     try {
       if (state.view === 'scenarios') {
-        const res = await apiFetch(`/actions?account_id=${encodeURIComponent(state.accountId)}`);
+        const res = await apiFetch(`/actions?account_id=${encodeURIComponent(accountId)}`);
+        if (!fresh()) return;
         if (res.ok && res.data && Array.isArray(res.data.actions)) {
           state.actions = res.data.actions;
         }
         if (state.dashboardFallback) {
-          const pk = await apiFetch(`/packs?account_id=${encodeURIComponent(state.accountId)}`);
+          const pk = await apiFetch(`/packs?account_id=${encodeURIComponent(accountId)}`);
+          if (!fresh()) return;
           if (pk.ok && pk.data && Array.isArray(pk.data.packs)) state.packs = pk.data.packs;
         }
       } else if (state.view === 'approvals') {
         const res = await apiFetch('/approvals');
+        if (!fresh()) return;
         if (res.ok && res.data && Array.isArray(res.data.approvals)) {
-          state.approvals = res.data.approvals;
+          // /approvals is global for admins: keep only the active account's queue.
+          state.approvals = res.data.approvals.filter((a) => a && a.account_id === accountId);
         }
         if (state.dashboardFallback) {
           const pol = await apiFetch('/policy');
+          if (!fresh()) return;
           if (pol.ok && pol.data) state.policy = pol.data;
         }
       } else if (state.view === 'tools') {
         const res = await apiFetch('/openapi/custom');
+        if (!fresh()) return;
         if (res.ok && res.data && Array.isArray(res.data.items)) {
           state.overlayOps = res.data.items;
         }
       } else if (state.view === 'access' && state.dashboardFallback) {
         const [r, ag] = await Promise.all([apiFetch('/roles'), apiFetch('/agents')]);
+        if (!fresh()) return;
         if (r.ok && r.data && Array.isArray(r.data.roles)) state.roles = r.data.roles;
-        if (ag.ok && ag.data && Array.isArray(ag.data.agents)) state.agents = ag.data.agents;
+        if (ag.ok && ag.data && Array.isArray(ag.data.agents)) {
+          state.agents = ag.data.agents.filter((a) => !a.account_id || a.account_id === accountId);
+        }
       } else if (state.view === 'webhooks') {
         const calls = [apiFetch('/auth/status')];
         if (state.adminUnlocked || state.dashboardFallback) {
           calls.push(apiFetch('/webhooks/rules'), apiFetch('/webhooks/log'));
         }
         const [authRes, rulesRes, logRes] = await Promise.all(calls);
+        if (!fresh()) return;
         if (authRes && authRes.ok && authRes.data) state.authStatus = authRes.data;
         if (rulesRes && rulesRes.ok && rulesRes.data && Array.isArray(rulesRes.data.rules)) {
           state.webhooksRules = rulesRes.data.rules;
@@ -654,12 +788,19 @@
       $('hero-gw-bar').style.width = `${ratio.toFixed(1)}%`;
     }
     if ($('hero-saved-foot')) {
-      $('hero-saved-foot').textContent = `Экономия ${formatInt(savedTok)} ток. на каждом шаге агента`;
+      $('hero-saved-foot').textContent = `${formatPercent(savedPct)} экономии · ${formatInt(savedTok)} ток. на каждом ходе агента`;
     }
 
-    if ($('kpi-savings-pct')) $('kpi-savings-pct').textContent = pctFormatted;
-    if ($('kpi-savings-sub')) $('kpi-savings-sub').textContent = `${formatInt(gwTok)} вместо ${formatInt(naiveTok)} ток.`;
-    if ($('kpi-savings-bar')) $('kpi-savings-bar').style.width = `${Math.max(0, Math.min(100, savedPct)).toFixed(1)}%`;
+    // KPI #1: schema tokens this session did NOT send to the LLM (server metric, grows with every
+    // search / execute round, including 1-click demo runs).
+    const sessionSaved = Number(totals.schema_overhead_saved_tokens ?? totals.net_tokens_saved ?? 0);
+    const sessionRounds = Number(
+      (totals.search_filter_calls ?? 0) + (totals.search_code_calls ?? 0) + (totals.execute_calls ?? 0)
+    );
+    if ($('kpi-session-saved')) $('kpi-session-saved').textContent = `${formatInt(sessionSaved)} ток.`;
+    if ($('kpi-session-sub')) {
+      $('kpi-session-sub').textContent = `${formatInt(sessionRounds)} ${pluralRu(sessionRounds, ['раунд', 'раунда', 'раундов'])} LLM без полного каталога схем`;
+    }
 
     const mcpCount = Number(state.health.upstream_mcp_tools ?? state.tools.filter((t) => t.source === 'upstream_mcp').length);
     const restCount = Number(state.health.openapi_tools ?? state.tools.filter((t) => t.source === 'openapi').length);
@@ -680,9 +821,6 @@
 
     const mcpUrl = `${publicBaseOrigin()}/mcp`;
     if ($('home-mcp-url')) $('home-mcp-url').value = mcpUrl;
-    if ($('home-session-saved')) {
-      $('home-session-saved').textContent = `${formatInt(totals.net_tokens_saved ?? 0)} ток.`;
-    }
     if ($('home-account-label')) {
       $('home-account-label').textContent = formatShopTitle(state.accountId);
     }
@@ -704,7 +842,7 @@
             <tr data-log-index="${idx}">
               <td class="tabular">${escapeHtml(formatTime(ev.timestamp))}</td>
               <td class="cell-mono">${escapeHtml(ev.kind || 'call')}</td>
-              <td class="tabular">${saved > 0 ? `−${formatInt(saved)} ток.` : '—'}</td>
+              <td class="tabular">${saved > 0 ? `${formatInt(saved)} ток.` : '—'}</td>
               <td>${renderStatusTag(ev.status)}</td>
             </tr>
           `;
@@ -812,7 +950,9 @@
       enabledInput.checked = Boolean(state.policy.enabled);
     }
     if (rubInput && document.activeElement !== rubInput) {
-      rubInput.value = String(Math.round((Number(state.policy.amount_threshold) || 0) / 100));
+      rubInput.value = formatRubInputValue(Number(state.policy.amount_threshold) || 0);
+      rubInput.setCustomValidity('');
+      rubInput.setAttribute('aria-invalid', 'false');
     }
 
     document.querySelectorAll('#approvals-filter-tabs .segmented-btn').forEach((btn) => {
@@ -842,7 +982,7 @@
       const steps = item.plan && Array.isArray(item.plan.steps) ? item.plan.steps : [];
       const toolsStr = steps.map((s) => s.tool).filter(Boolean).join(', ') || 'План операции';
       const reasons = Array.isArray(item.risky_steps) && item.risky_steps.length > 0
-        ? item.risky_steps.map((r) => `${r.tool}: ${r.reason}`).join(' · ')
+        ? item.risky_steps.map((r) => `${r.tool}: ${prettyText(r.reason)}`).join(' · ')
         : 'Требуется подтверждение оператором';
       const isPending = item.status === 'pending';
 
@@ -1006,7 +1146,8 @@
               : methodUpper === 'DELETE'
                 ? 'cell-method--delete'
                 : '';
-          const shortPath = tool.source === 'upstream_mcp' ? 'mcp.yookassa.ru' : (tool.path || '—');
+          const isMcp = tool.source === 'upstream_mcp';
+          const shortPath = isMcp ? '/hackathon' : (tool.path || '—');
           const mcpDupNote = tool.covered_by_official_mcp && tool.official_mcp_tool
             ? `<span class="cell-sub">Есть в MCP: ${escapeHtml(tool.official_mcp_tool)}</span>`
             : '';
@@ -1015,8 +1156,8 @@
             <tr data-tool-name="${escapeHtml(tool.name)}">
               <td class="cell-mono">${escapeHtml(tool.name)}${mcpDupNote}</td>
               <td class="cell-source">${escapeHtml(formatSourceLabel(tool.source))}</td>
-              <td><span class="cell-method ${methodClass}">${escapeHtml(methodUpper)}</span><span class="cell-mono">${escapeHtml(shortPath)}</span></td>
-              <td>${escapeHtml(tool.summary || '—')}</td>
+              <td><span class="cell-method ${methodClass}">${escapeHtml(methodUpper)}</span><span class="cell-mono${isMcp ? ' cell-mono--quiet' : ''}">${escapeHtml(shortPath)}</span></td>
+              <td class="cell-desc">${escapeHtml(normalizeBrand(tool.summary || '—'))}</td>
             </tr>
           `;
         }).join('');
@@ -1190,7 +1331,7 @@
               confirmation: { type: 'redirect', return_url: 'https://yookassa.ruka.me' },
               description: 'Подписка Pro + чек 54-ФЗ',
               receipt: {
-                customer: { email: 'demo@merchant.ru' },
+                customer: { email: 'buyer@example.com' },
                 items: [
                   {
                     description: 'Подписка на сервис (1 мес.)',
@@ -1229,6 +1370,16 @@
         .map((r) => `<option value="${escapeHtml(r.name)}">Роль: ${escapeHtml(r.label || r.name)}</option>`)
         .join('');
       if (prev && state.roles.some((r) => r.name === prev)) roleSelect.value = prev;
+    }
+    const roleNote = $('sb-role-note');
+    if (roleNote) {
+      if (state.adminUnlocked && state.adminAuthEnabled) {
+        roleNote.textContent = 'С ключом администратора сервер принудительно применяет роль admin: выбор роли не влияет на проверку прав.';
+      } else if (state.demoMode) {
+        roleNote.textContent = 'Демо-режим: сервер принудительно применяет роль analyst (анонимный доступ). Реальная роль берётся из Bearer-токена агента.';
+      } else {
+        roleNote.textContent = 'Локальный режим без ключей: сервер учитывает только роли support и analyst, остальные выполняются как admin.';
+      }
     }
 
     document.querySelectorAll('#sandbox-search-mode .segmented-btn').forEach((btn) => {
@@ -1295,7 +1446,7 @@
             <td class="tabular">${escapeHtml(formatTime(ev.timestamp))}</td>
             <td class="cell-mono">${escapeHtml(ev.event)}</td>
             <td class="cell-mono">${escapeHtml(ev.action_name || '—')}</td>
-            <td>${renderStatusTag(ev.status)}</td>
+            <td>${renderStatusTag(ev.status)}${ev.simulated ? ' <span class="status-tag status-tag--neutral">Симуляция</span>' : ''}</td>
           </tr>
         `).join('');
         delivBox.innerHTML = `
@@ -1333,7 +1484,7 @@
           <td class="tabular">${escapeHtml(formatTime(ev.timestamp))}</td>
           <td class="cell-mono">${escapeHtml(ev.kind || 'call')}</td>
           <td>${escapeHtml(details)}</td>
-          <td class="tabular">${saved > 0 ? `−${formatInt(saved)} ток.` : '—'}</td>
+          <td class="tabular">${saved > 0 ? `${formatInt(saved)} ток.` : '—'}</td>
           <td>${renderStatusTag(ev.status)}</td>
         </tr>
       `;
@@ -1419,7 +1570,16 @@
         body: { scenario: scenarioId, account_id: state.accountId }
       });
 
-      const payload = (resp.ok && resp.data) ? resp.data : await runDemoFallback(scenarioId);
+      let payload;
+      if (resp.ok && resp.data) {
+        payload = resp.data;
+      } else if (resp.status === 404 || resp.status === 405) {
+        // Only an older backend without POST /api/demo/run falls back to search / dry-run.
+        payload = await runDemoFallback(scenarioId);
+      } else {
+        // 401 / 403 / 429 / 5xx: honest error, never a fabricated result.
+        throw new Error(describeHttpError(resp, 'Демо-сценарий недоступен'));
+      }
       renderDemoResult(scenarioId, payload);
       refreshDashboard(true);
     } catch (err) {
@@ -1435,14 +1595,15 @@
         method: 'POST',
         body: { query: 'payment|refund', compact: true, account_id: state.accountId }
       });
-      if (!res.ok) throw new Error((res.data && res.data.error) || 'Поиск недоступен');
-      const items = Array.isArray(res.data.result) ? res.data.result : [];
+      if (!res.ok) throw new Error(describeHttpError(res, 'Поиск недоступен'));
+      const items = Array.isArray(res.data && res.data.result) ? res.data.result : [];
+      // No savings figure here: the legacy endpoint does not report one, so none is shown.
       return {
         scenario: scenarioId,
+        mode: 'search',
         ok: true,
         summary: {
           steps_count: items.length,
-          round_saved_tokens: (state.metrics.comparison && state.metrics.comparison.per_round_saved_tokens) || 100374,
           requires_approval: false,
           risk_flags: []
         },
@@ -1467,30 +1628,43 @@
       method: 'POST',
       body: { plan, dry_run: true, account_id: state.accountId }
     });
-    if (!res.ok) throw new Error((res.data && res.data.error) || 'Ошибка выполнения репетиции');
+    if (!res.ok) throw new Error(describeHttpError(res, 'Ошибка выполнения репетиции'));
     return res.data;
+  }
+
+  function countRiskySteps(payload, summary) {
+    if (Number.isFinite(Number(summary.risky_steps_count))) return Number(summary.risky_steps_count);
+    if (Array.isArray(payload.risky_steps)) return payload.risky_steps.length;
+    const muts = Array.isArray(payload.planned_mutations)
+      ? payload.planned_mutations
+      : (payload.raw && Array.isArray(payload.raw.planned_mutations) ? payload.raw.planned_mutations : null);
+    if (muts) return muts.filter((m) => Array.isArray(m.risk_reasons) && m.risk_reasons.length > 0).length;
+    return null;
   }
 
   function renderDemoResult(scenarioId, payload) {
     const panel = $('demo-result-panel');
     if (!panel) return;
+    payload = payload || {};
 
     const meta = DEMO_META[scenarioId] || { title: 'Результат сценария', subtitle: '' };
-    const summary = (payload && payload.summary) || {};
-    const savedTokens = Number(
-      summary.round_saved_tokens ??
-      summary.saved_tokens ??
-      payload.saved_tokens ??
-      (state.metrics.comparison && state.metrics.comparison.per_round_saved_tokens) ??
-      100374
-    );
+    const summary = payload.summary || {};
+    const isError = payload.ok === false || Boolean(payload.error);
+    const errorText = (payload.raw && payload.raw.error) || payload.error || 'Сценарий завершился с ошибкой';
+    const isDryRun = payload.mode === 'dry_run' || payload.dry_run === true;
+
+    // Only real numbers reported by the server are shown; nothing is substituted.
+    const savedRaw = summary.round_saved_tokens ?? summary.saved_tokens ?? payload.saved_tokens;
+    const savedTokens = savedRaw === undefined || savedRaw === null ? null : Number(savedRaw);
     const amountMinor = summary.amount_minor ?? summary.total_amount_minor ?? null;
-    const hitlTriggered = Boolean(
-      summary.requires_approval ||
-      summary.would_require_approval ||
-      payload.status === 'approval_required' ||
-      (summary.risky_steps_count > 0)
+
+    // Distinguish an actually queued approval from a dry-run prediction.
+    const queuedForApproval = payload.status === 'approval_required';
+    const predictedApproval = !queuedForApproval && Boolean(
+      summary.would_require_approval || (isDryRun && summary.requires_approval)
     );
+    const requiresApproval = queuedForApproval || (!isDryRun && summary.requires_approval === true);
+    const riskyCount = countRiskySteps(payload, summary);
 
     const riskFlags = [];
     if (Array.isArray(summary.risk_flags)) riskFlags.push(...summary.risk_flags);
@@ -1501,34 +1675,52 @@
     plannedMuts.forEach((m) => {
       if (Array.isArray(m.risk_reasons)) riskFlags.push(...m.risk_reasons);
     });
-    const uniqueRisks = [...new Set(riskFlags.filter(Boolean))];
+    const uniqueRisks = [...new Set(riskFlags.filter(Boolean).map(prettyText))];
 
     $('demo-result-title').textContent = payload.title || meta.title;
     $('demo-result-subtitle').textContent = payload.description || meta.subtitle;
 
     const statusBadge = $('demo-result-status');
-    if (hitlTriggered) {
+    if (isError) {
+      statusBadge.className = 'status-tag status-tag--danger';
+      statusBadge.textContent = 'Ошибка';
+    } else if (requiresApproval) {
       statusBadge.className = 'status-tag status-tag--warn';
-      statusBadge.textContent = 'Требуется HITL';
+      statusBadge.textContent = 'Ожидает HITL';
+    } else if (predictedApproval) {
+      statusBadge.className = 'status-tag status-tag--warn';
+      statusBadge.textContent = 'Dry-Run · потребуется HITL';
     } else {
       statusBadge.className = 'status-tag';
-      statusBadge.textContent = payload.mode === 'dry_run' || payload.dry_run ? 'Dry-Run выполнен' : 'Выполнено';
+      statusBadge.textContent = isDryRun ? 'Dry-Run выполнен' : 'Выполнено';
     }
 
-    const metrics = [
-      { label: 'Экономия на ход', value: `−${formatInt(savedTokens)} ток.`, tone: 'ok' }
-    ];
-    if (amountMinor !== null && Number(amountMinor) > 0) {
-      metrics.push({ label: 'Сумма операции', value: formatRubFromMinor(amountMinor), tone: '' });
+    const metrics = [];
+    if (isError) {
+      metrics.push({ label: 'Ошибка', value: prettyText(errorText), tone: 'warn' });
+    } else {
+      if (savedTokens !== null && Number.isFinite(savedTokens) && savedTokens > 0) {
+        metrics.push({ label: 'Экономия на ход', value: `${formatInt(savedTokens)} ток.`, tone: 'ok' });
+      }
+      if (amountMinor !== null && Number(amountMinor) > 0) {
+        metrics.push({ label: 'Сумма операции', value: formatRubFromMinor(amountMinor), tone: '' });
+      }
+      if (summary.steps_count !== undefined) {
+        metrics.push({ label: 'Шагов в трассе', value: formatInt(summary.steps_count), tone: '' });
+      }
+      if (riskyCount !== null && riskyCount > 0) {
+        metrics.push({ label: 'Рискованных шагов', value: formatInt(riskyCount), tone: 'warn' });
+      }
+      metrics.push({
+        label: 'Контроль HITL',
+        value: requiresApproval
+          ? 'Заявка ждёт одобрения'
+          : predictedApproval
+            ? 'Потребуется при выполнении'
+            : (riskyCount && !state.policy.enabled ? 'HITL выключен в политике' : 'Одобрение не нужно'),
+        tone: requiresApproval || predictedApproval || (riskyCount && !state.policy.enabled) ? 'warn' : 'ok'
+      });
     }
-    if (summary.steps_count !== undefined) {
-      metrics.push({ label: 'Шагов в трассе', value: formatInt(summary.steps_count), tone: '' });
-    }
-    metrics.push({
-      label: 'Контроль HITL',
-      value: hitlTriggered ? 'Остановлено до одобрения' : 'Одобрение не нужно',
-      tone: hitlTriggered ? 'warn' : 'ok'
-    });
 
     $('demo-metrics-strip').innerHTML = metrics.map((m) => `
       <div class="metric-cell">
@@ -1556,6 +1748,7 @@
       executed_read: 'Чтение выполнено',
       planned_mutation: 'Перехвачено (Dry-Run)',
       simulated_dependent_read: 'Симуляция',
+      skipped_offline_read: 'Чтение пропущено (офлайн)',
       skipped_by_when: 'Пропущено',
       matched: 'Найден в каталоге',
       ok: 'Успешно'
@@ -1567,7 +1760,7 @@
         <div class="trace-row">
           <span class="trace-num">${i + 1}</span>
           <span class="trace-tool">${escapeHtml(step.tool || step.id || 'step')}</span>
-          <span class="trace-detail">${escapeHtml(step.detail || step.path || step.source || '')}</span>
+          <span class="trace-detail">${escapeHtml(prettyText(step.detail || step.path || step.source || ''))}</span>
           <span class="trace-outcome">${escapeHtml(outcomeLabels[step.status || step.action] || step.status || step.action || 'OK')}</span>
         </div>
       `).join('');
@@ -1763,19 +1956,33 @@
         out.textContent = `Шлюз не готов (/ready вернул ${readyRes.status}).`;
         return;
       }
-      let toolNames = [];
-      if (mcpResp.ok) {
-        const txt = await mcpResp.text();
-        try {
-          const parsed = JSON.parse(txt);
-          const list = (parsed.result && parsed.result.tools) || [];
-          toolNames = list.map((t) => t.name);
-        } catch {
-          toolNames = ['search', 'execute', 'save_action'];
+      const txt = await mcpResp.text();
+      let rpc = null;
+      try {
+        rpc = JSON.parse(txt);
+      } catch {
+        // Streamable HTTP may answer as SSE: take the last `data:` JSON frame.
+        const frames = txt.split(/\r?\n/).filter((line) => line.startsWith('data:'));
+        for (const frame of frames) {
+          try {
+            rpc = JSON.parse(frame.slice(5).trim());
+          } catch {
+            // ignore malformed frame
+          }
         }
       }
+      const tools = rpc && rpc.result && Array.isArray(rpc.result.tools) ? rpc.result.tools : null;
+      if (!mcpResp.ok || !rpc || rpc.error || !tools) {
+        out.className = 'probe-result is-error';
+        const reason = rpc && rpc.error
+          ? (rpc.error.message || JSON.stringify(rpc.error))
+          : (!mcpResp.ok ? `HTTP ${mcpResp.status}` : 'ответ без result.tools');
+        out.textContent = `Шлюз отвечает на /ready, но MCP tools/list не прошёл проверку: ${reason}.`;
+        return;
+      }
+      const toolNames = tools.map((t) => t && t.name).filter(Boolean);
       const totalTools = (readyRes.data && readyRes.data.total_tools) || state.tools.length;
-      out.textContent = `Связь установлена за ${ms} мс · Доступно ${toolNames.length || 3} метаинструмента (${toolNames.join(', ') || 'search, execute, save_action'}) поверх ${totalTools} операций каталога.`;
+      out.textContent = `Подключение успешно за ${ms} мс · ${toolNames.length} метаинструмента (${toolNames.join(', ')}) поверх ${totalTools} операций каталога.`;
     } catch {
       out.className = 'probe-result is-error';
       out.textContent = 'Не удалось подключиться к /ready или /mcp.';
@@ -1839,19 +2046,29 @@
     pre.textContent = JSON.stringify(res.data, null, 2);
 
     if (!res.ok) {
-      metricsEl.innerHTML = `<div class="metric-cell"><span class="metric-cell-label">Ошибка</span><span class="metric-cell-value metric-cell-value--warn">${escapeHtml((res.data && res.data.error) || `HTTP ${res.status}`)}</span></div>`;
+      metricsEl.innerHTML = `<div class="metric-cell"><span class="metric-cell-label">Ошибка</span><span class="metric-cell-value metric-cell-value--warn">${escapeHtml(describeHttpError(res, 'Ошибка выполнения'))}</span></div>`;
       risksEl.hidden = true;
       return;
     }
 
     const data = res.data || {};
+    if (data.ok === false || data.error) {
+      metricsEl.innerHTML = `<div class="metric-cell"><span class="metric-cell-label">Ошибка</span><span class="metric-cell-value metric-cell-value--warn">${escapeHtml(prettyText(data.error || 'План завершился с ошибкой'))}</span></div>`;
+      risksEl.hidden = true;
+      refreshDashboard(true);
+      return;
+    }
     if (data.dry_run && data.summary) {
       const s = data.summary;
+      const riskyCount = countRiskySteps(data, s);
       const cells = [
         { label: 'Чтений / мутаций', value: `${s.read_calls_executed || 0} / ${s.mutations_planned || 0}` },
         { label: 'Сумма операций', value: s.total_amount_minor ? formatRubFromMinor(s.total_amount_minor) : '0 ₽' },
-        { label: 'Подтверждение HITL', value: s.would_require_approval ? 'Потребуется' : 'Не требуется', warn: s.would_require_approval }
+        { label: 'Подтверждение HITL', value: s.would_require_approval ? 'Потребуется при выполнении' : 'Не требуется', warn: s.would_require_approval }
       ];
+      if (riskyCount !== null && riskyCount > 0) {
+        cells.push({ label: 'Рискованных шагов', value: formatInt(riskyCount), warn: true });
+      }
       metricsEl.innerHTML = cells.map((c) => `
         <div class="metric-cell">
           <span class="metric-cell-label">${escapeHtml(c.label)}</span>
@@ -1863,7 +2080,7 @@
       (data.planned_mutations || []).forEach((m) => (m.risk_reasons || []).forEach((r) => risks.push(r)));
       if (risks.length > 0) {
         risksEl.hidden = false;
-        risksEl.innerHTML = `<strong>Выявленные риски:</strong> ${[...new Set(risks)].map((r) => `<span>• ${escapeHtml(r)}</span>`).join('')}`;
+        risksEl.innerHTML = `<strong>Выявленные риски:</strong> ${[...new Set(risks.map(prettyText))].map((r) => `<span>• ${escapeHtml(r)}</span>`).join('')}`;
       } else {
         risksEl.hidden = true;
       }
@@ -1877,6 +2094,11 @@
           <span class="metric-cell-label">ID заявки</span>
           <span class="metric-cell-value">${escapeHtml(data.approval_id || '')}</span>
         </div>
+        ${Array.isArray(data.risky_steps) && data.risky_steps.length ? `
+        <div class="metric-cell">
+          <span class="metric-cell-label">Рискованных шагов</span>
+          <span class="metric-cell-value metric-cell-value--warn">${escapeHtml(formatInt(data.risky_steps.length))}</span>
+        </div>` : ''}
       `;
       risksEl.hidden = true;
     } else {
@@ -2025,6 +2247,7 @@
         } else if (act === 'clear-admin-key') {
           state.adminKey = '';
           sessionStorage.removeItem(ADMIN_KEY_STORAGE);
+          clearIssuedTokens();
           showToast('Ключ администратора удалён из сессии');
           await refreshDashboard();
         } else if (act === 'reload-catalog') {
@@ -2044,6 +2267,7 @@
         } else if (act === 'confirm-reset') {
           const res = await apiFetch('/admin/reset', { method: 'POST' });
           if (res.ok) {
+            clearIssuedTokens();
             showToast('Стенд сброшен к исходному состоянию', 'ok');
             closeDrawers();
             await refreshDashboard();
@@ -2236,8 +2460,10 @@
 
       const revokeBtn = target.closest('[data-revoke-agent]');
       if (revokeBtn) {
-        const res = await apiFetch(`/agents/${encodeURIComponent(revokeBtn.dataset.revokeAgent)}`, { method: 'DELETE' });
+        const agentId = revokeBtn.dataset.revokeAgent;
+        const res = await apiFetch(`/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' });
         if (res.ok) {
+          clearIssuedTokens(agentId);
           showToast('Ключ агента отозван');
           await refreshDashboard();
         } else {
@@ -2292,8 +2518,15 @@
 
     // Inputs & forms
     $('sidebar-account-select')?.addEventListener('change', async (e) => {
-      state.accountId = e.target.value;
-      await refreshDashboard();
+      await switchAccount(e.target.value);
+    });
+
+    // Clear custom validation as soon as the operator edits a ruble field.
+    ['policy-threshold-rub', 'agent-max-rub', 'role-max-rub'].forEach((id) => {
+      $(id)?.addEventListener('input', (e) => {
+        e.target.setCustomValidity('');
+        e.target.setAttribute('aria-invalid', 'false');
+      });
     });
 
     $('connect-agent-select')?.addEventListener('change', (e) => {
@@ -2325,10 +2558,11 @@
     $('policy-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const enabled = $('policy-enabled-input').checked;
-      const rub = Math.max(0, Number($('policy-threshold-rub').value) || 0);
+      const threshold = validateRubField($('policy-threshold-rub'), { allowEmpty: false });
+      if (!threshold.ok) return;
       const res = await apiFetch('/policy', {
         method: 'POST',
-        body: { enabled, amount_threshold: Math.round(rub * 100) }
+        body: { enabled, amount_threshold: threshold.minor }
       });
       const notice = $('policy-auth-notice');
       if (res.ok) {
@@ -2375,11 +2609,19 @@
 
     $('overlay-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      let path = $('overlay-path').value.trim();
+      // REST_BASE_URL already ends with /v3: drop a duplicated leading /v3 prefix.
+      if (state.health.rest_base_v3 !== false && /^\/?v3(\/|$)/i.test(path)) {
+        path = path.replace(/^\/?v3/i, '') || '/';
+        if (!path.startsWith('/')) path = `/${path}`;
+        $('overlay-path').value = path;
+        showToast(`Префикс /v3 уже входит в базу API — путь исправлен на ${path}`);
+      }
       const res = await apiFetch('/openapi/custom', {
         method: 'POST',
         body: {
           method: $('overlay-method').value,
-          path: $('overlay-path').value.trim(),
+          path,
           operation_id: $('overlay-opid').value.trim(),
           summary: $('overlay-summary').value.trim(),
           tag: $('overlay-tag').value.trim() || 'Dynamic OpenAPI'
@@ -2395,7 +2637,8 @@
 
     $('create-agent-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const maxRubRaw = $('agent-max-rub').value.trim();
+      const agentLimit = validateRubField($('agent-max-rub'), { allowEmpty: true });
+      if (!agentLimit.ok) return;
       const allow = $('agent-allow').value.split(',').map((s) => s.trim()).filter(Boolean);
       const deny = $('agent-deny').value.split(',').map((s) => s.trim()).filter(Boolean);
       const body = {
@@ -2403,7 +2646,7 @@
         role: $('agent-role').value,
         account_id: state.accountId
       };
-      if (maxRubRaw !== '') body.max_amount_minor = Math.round(Number(maxRubRaw) * 100);
+      if (agentLimit.minor !== null) body.max_amount_minor = agentLimit.minor;
       if (allow.length) body.allowed_tools = allow;
       if (deny.length) body.denied_tools = deny;
 
@@ -2425,7 +2668,8 @@
     $('create-role-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
       const methods = [...document.querySelectorAll('#role-methods-group input:checked')].map((i) => i.value);
-      const maxRubRaw = $('role-max-rub').value.trim();
+      const roleLimit = validateRubField($('role-max-rub'), { allowEmpty: true });
+      if (!roleLimit.ok) return;
       const body = {
         name: $('role-name').value.trim(),
         label: $('role-label').value.trim(),
@@ -2433,7 +2677,7 @@
         allowed_methods: methods,
         allowed_tools: [...state.selectedRoleTools],
         can_save_actions: $('role-can-save').checked,
-        max_amount_minor: maxRubRaw === '' ? null : Math.round(Number(maxRubRaw) * 100)
+        max_amount_minor: roleLimit.minor
       };
       const res = await apiFetch('/roles', { method: 'POST', body });
       if (res.ok) {
@@ -2480,20 +2724,29 @@
 
     $('webhook-sim-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      let payload;
       try {
-        const payload = JSON.parse($('wh-sim-payload').value);
-        const res = await apiFetch('/webhooks/yookassa', { method: 'POST', body: payload });
-        const out = $('wh-sim-output');
-        out.hidden = false;
-        out.textContent = JSON.stringify(res.data, null, 2);
-        if (res.ok) {
-          showToast('Тестовый вебхук обработан', 'ok');
-          await refreshDashboard();
-        } else {
-          showToast((res.data && res.data.error) || `HTTP ${res.status}`, 'error');
-        }
+        payload = JSON.parse($('wh-sim-payload').value);
       } catch {
         showToast('Некорректный JSON в payload вебхука', 'error');
+        return;
+      }
+      // Safe simulator: never the real /webhooks/yookassa; every matching rule runs as dry_run.
+      const res = await apiFetch('/webhooks/simulate', { method: 'POST', body: payload });
+      const out = $('wh-sim-output');
+      out.hidden = false;
+      out.textContent = JSON.stringify(res.data, null, 2);
+      if (res.ok) {
+        const matched = Number(res.data && res.data.matched_rules) || 0;
+        showToast(matched > 0
+          ? `Симуляция: ${matched} ${pluralRu(matched, ['правило', 'правила', 'правил'])} выполнено в режиме dry_run`
+          : 'Симуляция: подходящих правил нет', 'ok');
+        await refreshDashboard();
+      } else if (res.status === 401 || res.status === 403) {
+        if ($('wh-sim-auth-notice')) $('wh-sim-auth-notice').hidden = false;
+        showToast(describeHttpError(res, 'Симулятор доступен только администратору'), 'error');
+      } else {
+        showToast(describeHttpError(res, 'Ошибка симуляции'), 'error');
       }
     });
 
@@ -2518,10 +2771,9 @@
       if (!nick) return;
       const res = await apiFetch('/accounts/login', { method: 'POST', body: { nickname: nick } });
       if (res.ok && res.data && res.data.account) {
-        state.accountId = res.data.account.id;
-        showToast(`Аккаунт переключён на ${formatShopTitle(state.accountId)}`, 'ok');
         closeDrawers();
-        await refreshDashboard();
+        await switchAccount(res.data.account.id);
+        showToast(`Аккаунт переключён на ${formatShopTitle(state.accountId)}`, 'ok');
       } else {
         showToast((res.data && res.data.error) || 'Не удалось переключить аккаунт', 'error');
       }
