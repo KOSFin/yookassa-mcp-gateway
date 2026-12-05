@@ -207,6 +207,18 @@ class CatalogManager:
         if not OVERLAY_OP_ID_RE.fullmatch(clean_id):
             raise ValueError("operation_id должен состоять из латиницы, цифр, '_' или '-' (1–64 символа)")
 
+        for existing in self.registry.list_openapi():
+            if (
+                existing.method.lower() == clean_method
+                and existing.path == clean_path
+                and existing.name != clean_id
+                and existing.name not in self._overlay_ops
+            ):
+                raise ValueError(
+                    f"Маршрут {clean_method.upper()} {clean_path} уже занят встроенным OpenAPI-инструментом '{existing.name}'. "
+                    "Укажите другой путь или имя существующей операции."
+                )
+
         op_obj = _build_overlay_operation(
             method=clean_method,
             path=clean_path,

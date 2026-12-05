@@ -237,6 +237,8 @@ def create_gateway(
         tag: str | None = None,
         method: str | None = None,
         include_schemas: bool = False,
+        compact: bool = False,
+        include_response_schema: bool = False,
         code: str | None = None,
         headers: dict[str, str] | None = None,
     ) -> dict[str, JsonValue]:
@@ -254,6 +256,7 @@ def create_gateway(
                     ("tag", tag),
                     ("method", method),
                     ("schemas", include_schemas if include_schemas else None),
+                    ("compact", compact if compact else None),
                 )
                 if v is not None
             ]
@@ -277,8 +280,22 @@ def create_gateway(
                         tag=tag,
                         method=method,
                         include_schemas=include_schemas,
+                        compact=compact,
+                        include_response_schema=include_response_schema,
                     )
                 }
+            role_restricted = (
+                len(ctx.policy.allowed_methods) < 5
+                or bool(ctx.policy.denied_tools)
+                or bool(ctx.policy.blocked_tags)
+                or bool(ctx.policy.allowed_tools)
+            )
+            if role_restricted and isinstance(res.get("result"), list) and len(res["result"]) == 0:
+                res["_note"] = (
+                    f"Операция не найдена или запрещена политикой роли '{ctx.role}' "
+                    f"(разрешены только методы: {', '.join(sorted(ctx.policy.allowed_methods)) or 'нет'}). "
+                    "Не повторяйте поиски запрещённых операций — выполните разрешённые шаги и сообщите пользователю об ограничении."
+                )
             metrics.record_search(
                 mode,
                 preview,
@@ -315,16 +332,19 @@ def create_gateway(
         tag: str | None = None,
         method: str | None = None,
         include_schemas: bool = False,
+        compact: bool = False,
+        include_response_schema: bool = False,
         code: str | None = None,
     ) -> dict[str, JsonValue]:
         """Discover REST operations and saved custom actions in the catalog. Two modes (do not combine both):
         1. Structured/regex filter (recommended for fast lookup):
            - search(query="payment|receipt") — regex search over name, path, tags, description (or search() to list all)
            - search(tag="Payments", method="GET") or search(tag="Custom") — filter by tag or HTTP method
-           - search(names=["get_payment", "get_receipt"], include_schemas=True) — get full input/response schemas
+           - search(names=["get_payment", "get_receipt"], include_schemas=True) — get parameter schemas
+           - Add `compact=True` with `include_schemas=True` for large schemas like `post_payments` (keeps structure compact under 16 KiB)
         2. Code Mode (Python in Monty sandbox over `tools` list):
            - search(code='[t["name"] for t in tools if "Payments" in t["tags"]]')
-           Use Code Mode when a schema is larger than 16 KiB or you need custom field projection.
+           Use Code Mode when you need custom field projection across many tools.
         """
         try:
             return await _run_search(
@@ -333,6 +353,8 @@ def create_gateway(
                 tag=tag,
                 method=method,
                 include_schemas=include_schemas,
+                compact=compact,
+                include_response_schema=include_response_schema,
                 code=code,
                 headers=get_http_headers(include_all=True),
             )
@@ -614,6 +636,8 @@ def create_gateway(
                 tag=body.get("tag"),
                 method=body.get("method"),
                 include_schemas=bool(body.get("include_schemas", False)),
+                compact=bool(body.get("compact", False)),
+                include_response_schema=bool(body.get("include_response_schema", False)),
                 code=body.get("code"),
                 headers=hdrs,
             )
@@ -1150,6 +1174,7 @@ def create_gateway(
             )
             return JSONResponse({"approval": item.to_dict(), "result": result})
         except ValueError as exc:
+            item.status = "failed"
             item.error = str(exc)
             approvals.save(item)
             return JSONResponse({"approval": item.to_dict(), "error": str(exc)}, status_code=422)

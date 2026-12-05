@@ -135,11 +135,21 @@ def test_filter_catalog_regex_metadata_and_size_guard():
             with pytest.raises(ValueError, match="Search query exceeds"):
                 filter_catalog(registry, query="a" * (MAX_QUERY_CHARS + 1))
 
-            # YooKassa post_payments full schema exceeds 16 KiB and guides caller to Code Mode
+            # YooKassa read tools fit easily under 16 KiB when response_schema is omitted (default)
             yoo_reg = ToolRegistry("https://api.yookassa.ru/v3", http)
             yoo_reg.replace(compile_openapi(await load_openapi(str(YOO_SPEC), http)).tools)
             assert len(filter_catalog(yoo_reg)) == 36
+            reads = filter_catalog(yoo_reg, names=["get_payments", "get_refunds", "get_receipts"], include_schemas=True)
+            assert len(reads) == 3 and "response_schema" not in reads[0]
+
+            # YooKassa post_payments full input_schema exceeds 16 KiB and guides caller to compact=True or Code Mode
             with pytest.raises(ValueError, match="use search\\(code=\\.\\.\\.\\)"):
                 filter_catalog(yoo_reg, names=["post_payments"], include_schemas=True)
+
+            # compact=True keeps post_payments well under 16 KiB while preserving body fields
+            comp = filter_catalog(yoo_reg, names=["post_payments"], include_schemas=True, compact=True)
+            assert len(comp) == 1
+            body_props = comp[0]["input_schema"]["properties"]["body"]["properties"]
+            assert "amount" in body_props and "receipt" in body_props and "confirmation" in body_props
 
     asyncio.run(check())

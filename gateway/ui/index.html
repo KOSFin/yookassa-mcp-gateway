@@ -1392,11 +1392,15 @@
         const tr = el("tr");
         tr.append(el("td", { "data-label": "ID", className: "mono" }, item.id));
         const stTd = el("td", { "data-label": "Статус" });
-        stTd.append(el("span", { className: `badge ${item.status === "executed" ? "ok" : item.status === "rejected" ? "err" : "warn"}` }, item.status));
+        const stCls = item.status === "executed" ? "ok" : (item.status === "rejected" || item.status === "failed") ? "err" : "warn";
+        stTd.append(el("span", { className: `badge ${stCls}` }, item.status));
         tr.append(stTd);
 
         const riskText = (item.risky_steps || []).map((r) => `[${r.step_id}] ${r.reason}`).join("; ");
-        tr.append(el("td", { "data-label": "Причины риска" }, riskText || "—"));
+        const riskCell = el("td", { "data-label": "Причины риска" });
+        riskCell.append(el("div", {}, riskText || "—"));
+        if (item.error) riskCell.append(el("div", { className: "muted", style: "color:var(--err); margin-block-start:0.2rem;" }, item.error));
+        tr.append(riskCell);
 
         const planTd = el("td", { "data-label": "План" });
         const btnView = el("button", { type: "button", className: "small" }, "Посмотреть JSON");

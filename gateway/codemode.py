@@ -2,6 +2,7 @@
 
 import json
 import re
+from typing import Any
 
 from pydantic import JsonValue, TypeAdapter
 from pydantic_monty import AsyncMonty, MontyError, MontyRuntimeError, MontySyntaxError
@@ -14,6 +15,74 @@ MAX_RESULT_BYTES = 16_384
 JSON_VALUE = TypeAdapter(JsonValue)
 
 
+def compact_schema(schema: dict[str, Any], max_depth: int = 3) -> dict[str, Any]:
+    """Produce a concise JSON Schema resolving local $defs and stripping verbose prose."""
+    defs = schema.get("$defs", {}) if isinstance(schema, dict) else {}
+
+    def walk(node: Any, depth: int, seen: frozenset[str]) -> Any:
+        if not isinstance(node, dict):
+            return node
+        ref = node.get("$ref")
+        if isinstance(ref, str) and ref.startswith("#/$defs/"):
+            key = ref[len("#/$defs/") :]
+            if key in seen or depth >= max_depth:
+                return {"$ref": key}
+            target = defs.get(key)
+            if isinstance(target, dict):
+                merged = {k: v for k, v in node.items() if k != "$ref"}
+                return walk({**target, **merged}, depth, seen | {key})
+
+        out: dict[str, Any] = {}
+        for k in ("type", "required", "enum", "format", "default", "additionalProperties"):
+            if k in node:
+                out[k] = node[k]
+
+        if "properties" in node and isinstance(node["properties"], dict):
+            if depth >= max_depth:
+                out["properties"] = list(node["properties"].keys())[:15]
+            else:
+                out["properties"] = {
+                    pk: walk(pv, depth + 1, seen)
+                    for pk, pv in node["properties"].items()
+                }
+        if "items" in node and isinstance(node["items"], dict):
+            out["items"] = (
+                walk(node["items"], depth + 1, seen)
+                if depth < max_depth
+                else {"type": node["items"].get("type", "object")}
+            )
+        for comb in ("allOf", "oneOf", "anyOf"):
+            if comb in node and isinstance(node[comb], list):
+                if comb == "allOf":
+                    merged_props: dict[str, Any] = {}
+                    merged_req: list[str] = []
+                    merged_type = None
+                    for sub in node[comb]:
+                        w = walk(sub, depth, seen)
+                        if isinstance(w, dict):
+                            if "type" in w and not merged_type:
+                                merged_type = w["type"]
+                            if isinstance(w.get("properties"), dict):
+                                merged_props.update(w["properties"])
+                            if isinstance(w.get("required"), list):
+                                merged_req.extend(w["required"])
+                    if merged_type and "type" not in out:
+                        out["type"] = merged_type
+                    if merged_props:
+                        out.setdefault("properties", {}).update(merged_props)
+                    if merged_req:
+                        out["required"] = list(dict.fromkeys([*out.get("required", []), *merged_req]))
+                elif depth >= max_depth:
+                    out[comb] = f"<{len(node[comb])} variants>"
+                else:
+                    out[comb] = [walk(v, depth + 1, seen) for v in node[comb][:2]]
+                    if len(node[comb]) > 2:
+                        out[f"{comb}_truncated"] = len(node[comb]) - 2
+        return out
+
+    return walk(schema, 0, frozenset())
+
+
 def filter_catalog(
     registry: ToolRegistry,
     *,
@@ -22,6 +91,8 @@ def filter_catalog(
     tag: str | None = None,
     method: str | None = None,
     include_schemas: bool = False,
+    compact: bool = False,
+    include_response_schema: bool = False,
 ) -> list[dict[str, JsonValue]]:
     """Filter catalog tools using server-side regex and metadata filters."""
     pattern: re.Pattern[str] | None = None
@@ -62,15 +133,17 @@ def filter_catalog(
             "source": tool.source,
         }
         if include_schemas:
-            entry["input_schema"] = tool.input_schema
-            entry["response_schema"] = tool.response_schema
+            entry["input_schema"] = compact_schema(tool.input_schema) if compact else tool.input_schema
+            if include_response_schema:
+                entry["response_schema"] = tool.response_schema
         matches.append(entry)
 
     encoded = json.dumps(matches, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
     if len(encoded) > MAX_RESULT_BYTES:
         raise ValueError(
             f"Search result exceeds {MAX_RESULT_BYTES} bytes. "
-            "Narrow filters or use search(code=...) to select specific schema fields."
+            "Pass compact=True with include_schemas=True for compact parameter schemas, "
+            "narrow filters, or use search(code=...) to select specific schema fields."
         )
     return matches
 

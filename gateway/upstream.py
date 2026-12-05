@@ -42,6 +42,11 @@ class UpstreamMCPBridge:
         for item in remote_tools:
             local_name = f"{self.prefix}{item.name}"
             description = item.description or f"Upstream MCP tool {item.name}"
+            if item.name == "create_payment":
+                description += (
+                    " [54-ФЗ: не принимает поле receipt — для магазинов с онлайн-кассой "
+                    "используйте yk_create_invoice (с cart и expires_at) или post_payments с body.receipt]"
+                )
             schema = item.inputSchema or {"type": "object", "properties": {}}
             tools.append(
                 Tool(
@@ -76,7 +81,15 @@ class UpstreamMCPBridge:
         joined_text = "\n".join(text_parts).strip()
 
         if result.is_error:
-            raise ValueError(f"Upstream MCP error: {joined_text or 'Unknown tool error'}")
+            msg = joined_text or "Unknown tool error"
+            if "receipt is missing or illegal" in msg.lower():
+                raise ValueError(
+                    "Upstream MCP error (54-ФЗ): этому магазину ЮKassa обязателен фискальный чек (`receipt`), "
+                    "который инструмент `yk_create_payment` не принимает. Создайте счёт через `yk_create_invoice` "
+                    "(передав `amount`, `cart` и `expires_at` в будущем ISO UTC) или используйте прямой REST-метод "
+                    "`post_payments` с `body.receipt` и `body.confirmation`."
+                )
+            raise ValueError(f"Upstream MCP error: {msg}")
 
         if result.structured_content is not None:
             return result.structured_content
