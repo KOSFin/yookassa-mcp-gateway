@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+import json
+import time
 from copy import copy
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -32,18 +36,173 @@ def scalar(value: Any) -> str:
     raise ValueError("Expected a string, number or boolean HTTP parameter")
 
 
-def _extract_error_detail(response: httpx.Response) -> str:
+SAFE_RETRY_METHODS = frozenset({"GET", "HEAD"})
+MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+RETRYABLE_STATUSES = frozenset({502, 503, 504})
+_GET_RETRY_DELAYS = (0.15, 0.35)
+
+
+def format_rest_error(tool_name: str, status_code: int, response: httpx.Response) -> str:
+    """Format upstream HTTP error with concrete next-step guidance for LLM agents."""
+    detail = ""
+    code = ""
+    parameter = ""
     try:
         payload = response.json()
     except ValueError:
         text = response.text.strip()
-        return text[:200] if text else ""
+        detail = text[:200] if text else ""
+        payload = None
+
     if isinstance(payload, dict):
-        for key in ("detail", "description", "message", "error"):
+        for key in ("description", "detail", "message", "error"):
             val = payload.get(key)
             if isinstance(val, str) and val.strip():
-                return val.strip()[:200]
-    return ""
+                detail = val.strip()[:200]
+                break
+        if isinstance(payload.get("code"), str):
+            code = payload["code"].strip().lower()
+        if isinstance(payload.get("parameter"), str):
+            parameter = payload["parameter"].strip()[:80]
+
+    base = f"REST API returned HTTP {status_code}"
+    if detail:
+        base = f"{base}: {detail}"
+    if parameter:
+        base = f"{base} [parameter={parameter}]"
+
+    if code == "insufficient_funds" or status_code == 409:
+        hint = "Конфликт состояния или недостаточно средств — проверьте текущий статус/баланс перед повторным действием."
+    elif status_code in (400, 422):
+        hint = f'Проверьте схему через search(names=["{tool_name}"], include_schemas=True) и исправьте параметры.'
+    elif status_code == 401:
+        hint = "Ошибка авторизации шлюза в API — не повторяйте запрос, сообщите продавцу проверить учётные данные."
+    elif status_code == 403:
+        hint = "Доступ запрещён для текущего магазина/ключа — не повторяйте запрос, уточните права у продавца."
+    elif status_code == 404:
+        hint = "Ресурс не найден — проверьте корректность ID через GET/list операцию перед повтором."
+    elif status_code == 429:
+        hint = "Превышен лимит запросов API — сделайте паузу и не отправляйте частые повторы."
+    elif status_code >= 500:
+        hint = "Временная ошибка внешнего API — можно безопасно повторить чтение или сообщить пользователю."
+    else:
+        hint = "Проверьте параметры вызова и документацию метода."
+
+    return f"{base} — {hint}"
+
+
+class DuplicateGuard:
+    """Prevents accidental duplicate mutating calls (e.g. LLM retry loops) within a time window."""
+
+    def __init__(self, window_secs: float = 0.0, max_entries: int = 256) -> None:
+        self.window_secs = max(0.0, float(window_secs))
+        self.max_entries = max_entries
+        self._recent: dict[str, tuple[float, str]] = {}
+
+    @staticmethod
+    def _fingerprint(tool_name: str, arguments: dict[str, Any]) -> str:
+        canonical = json.dumps(
+            {"tool": tool_name, "arguments": arguments},
+            sort_keys=True,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+    def _prune(self, now: float) -> None:
+        if self.window_secs <= 0:
+            self._recent.clear()
+            return
+        cutoff = now - self.window_secs
+        expired = [k for k, (ts, _) in self._recent.items() if ts < cutoff]
+        for k in expired:
+            self._recent.pop(k, None)
+
+    def check(self, tool_name: str, arguments: dict[str, Any]) -> None:
+        if self.window_secs <= 0:
+            return
+        now = time.monotonic()
+        self._prune(now)
+        key = self._fingerprint(tool_name, arguments)
+        hit = self._recent.get(key)
+        if hit is not None:
+            _, prev_id = hit
+            id_note = f" (предыдущий результат id={prev_id})" if prev_id else ""
+            raise ValueError(
+                f"Обнаружен повторный изменяющий вызов {tool_name} за последние {int(self.window_secs)}с"
+                f"{id_note}. Чтобы избежать двойного списания/возврата, не дублируйте запрос; "
+                "если это намеренно новая операция, передайте явный Idempotence-Key или измените параметры."
+            )
+
+    def record(self, tool_name: str, arguments: dict[str, Any], result: Any) -> None:
+        if self.window_secs <= 0:
+            return
+        now = time.monotonic()
+        self._prune(now)
+        prev_id = ""
+        if isinstance(result, dict) and isinstance(result.get("id"), (str, int)):
+            prev_id = str(result["id"])
+        if len(self._recent) >= self.max_entries:
+            oldest_key = min(self._recent.items(), key=lambda item: item[1][0])[0]
+            self._recent.pop(oldest_key, None)
+        self._recent[self._fingerprint(tool_name, arguments)] = (now, prev_id)
+
+
+def _truncate_response_payload(raw_bytes: bytes, max_bytes: int, response: httpx.Response) -> JsonValue:
+    hint = "Ответ API превысил лимит размера — используйте параметры фильтрации/limit."
+    try:
+        payload = response.json()
+    except ValueError:
+        text = response.text
+        return {
+            "_truncated": True,
+            "_hint": hint,
+            "raw_bytes": len(raw_bytes),
+            "preview": text[:4000],
+        }
+
+    if isinstance(payload, list):
+        kept: list[Any] = []
+        used = 128
+        for item in payload:
+            item_len = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 2
+            if used + item_len > max_bytes and kept:
+                break
+            kept.append(item)
+            used += item_len
+        return {
+            "_truncated": True,
+            "_hint": hint,
+            "total_items": len(payload),
+            "items": kept,
+        }
+
+    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
+        orig_items = payload["items"]
+        kept = []
+        base_meta = {k: v for k, v in payload.items() if k != "items"}
+        used = len(json.dumps(base_meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 160
+        for item in orig_items:
+            item_len = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 2
+            if used + item_len > max_bytes and kept:
+                break
+            kept.append(item)
+            used += item_len
+        return {
+            **base_meta,
+            "_truncated": True,
+            "_hint": hint,
+            "total_items": len(orig_items),
+            "items": kept,
+        }
+
+    preview_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))[:4000]
+    return {
+        "_truncated": True,
+        "_hint": hint,
+        "raw_bytes": len(raw_bytes),
+        "preview": preview_text,
+    }
 
 
 def _action_as_tool(action: CustomAction) -> Tool:
@@ -69,6 +228,9 @@ class ToolRegistry:
         base_url: str,
         http: httpx.AsyncClient,
         default_headers: dict[str, str] | None = None,
+        *,
+        dedup_window_secs: float = 0.0,
+        max_response_bytes: int = 262144,
     ):
         url = httpx.URL(base_url)
         if url.scheme not in {"http", "https"} or not url.host or url.query or url.fragment or url.userinfo:
@@ -76,6 +238,8 @@ class ToolRegistry:
         self.base_url = str(url).rstrip("/")
         self.http = http
         self._default_headers = dict(default_headers or {})
+        self.max_response_bytes = max(4096, int(max_response_bytes))
+        self._dup_guard = DuplicateGuard(dedup_window_secs)
         self._openapi_tools: dict[str, Tool] = {}
         self._upstream_tools: dict[str, Tool] = {}
         self._upstream_remote_names: dict[str, str] = {}
@@ -246,7 +410,10 @@ class ToolRegistry:
         tool = self.get(name)
         error = next(Draft202012Validator(tool.input_schema, registry=LOCAL_SCHEMAS).iter_errors(arguments), None)
         if error is not None:
-            raise ValueError(f"Invalid arguments at {error.json_path}: {error.validator}")
+            raise ValueError(
+                f"Invalid arguments at {error.json_path} ({error.validator}): {error.message}. "
+                f'Проверьте аргументы через search(names=["{name}"], include_schemas=True).'
+            )
 
         if name in self._upstream_tools:
             if self._upstream_bridge is None:
@@ -269,6 +436,7 @@ class ToolRegistry:
         path_values: dict[str, str] = {}
         query: list[tuple[str, str]] = []
         headers: dict[str, str] = {}
+        explicit_idempotence = False
 
         for parameter in tool.parameters:
             if parameter.location == "header":
@@ -277,6 +445,8 @@ class ToolRegistry:
                     if "\r" in header_val or "\n" in header_val:
                         raise ValueError(f"Invalid newline in header {parameter.name}")
                     headers[parameter.name] = header_val
+                    if parameter.auto_idempotence:
+                        explicit_idempotence = True
                 elif parameter.auto_idempotence:
                     headers[parameter.name] = str(uuid4())
                 continue
@@ -307,6 +477,10 @@ class ToolRegistry:
         # Default headers (e.g. Authorization) are applied last so tool arguments cannot override them.
         headers.update(self._default_headers)
 
+        is_mutating = tool.method in MUTATING_METHODS
+        if is_mutating and not explicit_idempotence:
+            self._dup_guard.check(tool.name, arguments)
+
         path = PATH_PARAMETER.sub(lambda match: path_values[match[1]], tool.path)
         options: dict[str, Any] = {}
         if tool.has_body and "body" in arguments:
@@ -317,23 +491,46 @@ class ToolRegistry:
         elif headers:
             options = {"headers": headers}
 
+        can_retry = tool.method in SAFE_RETRY_METHODS
+        max_attempts = 1 + (len(_GET_RETRY_DELAYS) if can_retry else 0)
+        response: httpx.Response | None = None
+
+        for attempt in range(max_attempts):
+            try:
+                response = await self.http.request(
+                    tool.method, self.base_url + path, params=query, follow_redirects=False, **options
+                )
+            except (httpx.ConnectError, httpx.ReadTimeout) as exc:
+                if can_retry and attempt < max_attempts - 1:
+                    await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
+                    continue
+                raise ValueError(
+                    f"Внешний API недоступен или превышен таймаут ({exc.__class__.__name__}) — повторите позже."
+                ) from None
+            except httpx.RequestError:
+                raise ValueError("REST API request failed — проверьте доступность REST_BASE_URL.") from None
+
+            if can_retry and response.status_code in RETRYABLE_STATUSES and attempt < max_attempts - 1:
+                await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
+                continue
+            break
+
+        assert response is not None
         try:
-            response = await self.http.request(
-                tool.method, self.base_url + path, params=query, follow_redirects=False, **options
-            )
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
-            detail = _extract_error_detail(exc.response)
-            msg = f"REST API returned HTTP {exc.response.status_code}"
-            if detail:
-                msg = f"{msg}: {detail}"
-            raise ValueError(msg) from None
-        except httpx.RequestError:
-            raise ValueError("REST API request failed") from None
+            raise ValueError(format_rest_error(tool.name, exc.response.status_code, exc.response)) from None
 
         if not response.content:
-            return None
-        try:
-            return response.json()
-        except ValueError:
-            return response.text
+            parsed: JsonValue = None
+        elif len(response.content) > self.max_response_bytes:
+            parsed = _truncate_response_payload(response.content, self.max_response_bytes, response)
+        else:
+            try:
+                parsed = response.json()
+            except ValueError:
+                parsed = response.text
+
+        if is_mutating and not explicit_idempotence:
+            self._dup_guard.record(tool.name, arguments, parsed)
+        return parsed
