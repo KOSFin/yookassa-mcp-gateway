@@ -559,7 +559,11 @@
     if (Array.isArray(d.packs)) state.packs = d.packs;
     if (Array.isArray(d.roles)) state.roles = d.roles;
     if (Array.isArray(d.agents)) state.agents = d.agents;
-    if (Array.isArray(d.accounts)) state.accounts = d.accounts;
+    if (Array.isArray(d.accounts)) {
+      if (!state.adminUnlocked || state.accounts.length <= 1) {
+        state.accounts = d.accounts;
+      }
+    }
     if (d.policy) state.policy = d.policy;
 
     if (Array.isArray(d.actions)) {
@@ -577,12 +581,21 @@
     if (Array.isArray(d.webhooks_events)) {
       state.webhooksEvents = d.webhooks_events;
     }
+    if (Array.isArray(d.overlay_ops)) {
+      state.overlayOps = d.overlay_ops;
+    }
   }
 
   async function hydrateActiveView(silent = false, isCurrent = () => true) {
     const accountId = state.accountId;
     const fresh = () => isCurrent() && accountId === state.accountId;
     try {
+      if (state.adminUnlocked) {
+        const accRes = await apiFetch('/admin/accounts');
+        if (fresh() && accRes.ok && accRes.data && Array.isArray(accRes.data.accounts)) {
+          state.accounts = accRes.data.accounts;
+        }
+      }
       if (state.view === 'scenarios') {
         const res = await apiFetch(`/actions?account_id=${encodeURIComponent(accountId)}`);
         if (!fresh()) return;
@@ -622,7 +635,8 @@
       } else if (state.view === 'webhooks') {
         const calls = [apiFetch('/auth/status')];
         if (state.adminUnlocked || state.dashboardFallback) {
-          calls.push(apiFetch('/webhooks/rules'), apiFetch('/webhooks/log'));
+          const q = `?account_id=${encodeURIComponent(accountId)}`;
+          calls.push(apiFetch(`/webhooks/rules${q}`), apiFetch(`/webhooks/log${q}`));
         }
         const [authRes, rulesRes, logRes] = await Promise.all(calls);
         if (!fresh()) return;
@@ -1328,16 +1342,18 @@
               amount: { value: '490.00', currency: 'RUB' },
               capture: true,
               save_payment_method: true,
-              confirmation: { type: 'redirect', return_url: 'https://yookassa.ruka.me' },
+              confirmation: { type: 'redirect', return_url: publicBaseOrigin() },
               description: 'Подписка Pro + чек 54-ФЗ',
               receipt: {
                 customer: { email: 'buyer@example.com' },
                 items: [
                   {
                     description: 'Подписка на сервис (1 мес.)',
-                    quantity: '1.00',
+                    quantity: 1,
                     amount: { value: '490.00', currency: 'RUB' },
-                    vat_code: 1
+                    vat_code: 1,
+                    payment_mode: 'full_payment',
+                    payment_subject: 'service'
                   }
                 ]
               }
@@ -1391,7 +1407,7 @@
     if ($('sandbox-code-fields')) $('sandbox-code-fields').hidden = state.sandboxSearchMode !== 'code';
 
     const planTextarea = $('sandbox-plan-input');
-    if (planTextarea && !planTextarea.value.trim()) {
+    if (planTextarea && state.tools.length > 0 && !planTextarea.value.trim()) {
       planTextarea.value = JSON.stringify(buildAdaptivePlanPreset('refund_hitl'), null, 2);
     }
   }
@@ -1536,6 +1552,28 @@
     }
     if ($('admin-key-clear-btn')) {
       $('admin-key-clear-btn').hidden = !state.adminKey;
+    }
+    const accListEl = $('settings-accounts-list');
+    if (accListEl) {
+      if (state.adminUnlocked && state.accounts.length > 1) {
+        accListEl.hidden = false;
+        accListEl.innerHTML = state.accounts.map((a) => {
+          const isCurrent = a.id === state.accountId;
+          const isDefault = a.id === 'shop_1551443';
+          return `
+            <div class="inline-row" style="justify-content:space-between;padding:4px 0;border-top:1px solid var(--border-subtle, #e6e8ec)">
+              <span class="cell-mono">${escapeHtml(a.id)}${isCurrent ? ' · активен' : ''}</span>
+              <span class="inline-row">
+                ${isCurrent ? '' : `<button type="button" class="btn btn-secondary btn-xs" data-switch-account="${escapeHtml(a.id)}">Открыть</button>`}
+                ${isDefault ? '' : `<button type="button" class="btn btn-outline-danger btn-xs" data-delete-account="${escapeHtml(a.id)}">Удалить</button>`}
+              </span>
+            </div>
+          `;
+        }).join('');
+      } else {
+        accListEl.hidden = true;
+        accListEl.innerHTML = '';
+      }
     }
   }
 
@@ -2268,12 +2306,46 @@
           const res = await apiFetch('/admin/reset', { method: 'POST' });
           if (res.ok) {
             clearIssuedTokens();
+            state.accountId = 'shop_1551443';
+            state.approvals = [];
+            state.webhooksRules = [];
+            state.webhooksEvents = [];
+            if ($('reset-step-1')) $('reset-step-1').hidden = false;
+            if ($('reset-step-2')) $('reset-step-2').hidden = true;
+            if ($('wh-sim-output')) { $('wh-sim-output').hidden = true; $('wh-sim-output').textContent = ''; }
+            if ($('sandbox-search-output')) $('sandbox-search-output').hidden = true;
+            if ($('sandbox-execute-output')) $('sandbox-execute-output').hidden = true;
             showToast('Стенд сброшен к исходному состоянию', 'ok');
             closeDrawers();
             await refreshDashboard();
           } else {
             showToast((res.data && res.data.error) || 'Требуется ключ администратора', 'error');
           }
+        }
+        return;
+      }
+
+      const switchAccBtn = target.closest('[data-switch-account]');
+      if (switchAccBtn) {
+        const accId = switchAccBtn.dataset.switchAccount;
+        closeDrawers();
+        await switchAccount(accId);
+        showToast(`Аккаунт переключён на ${formatShopTitle(state.accountId)}`, 'ok');
+        return;
+      }
+
+      const delAccBtn = target.closest('[data-delete-account]');
+      if (delAccBtn) {
+        const accId = delAccBtn.dataset.deleteAccount;
+        const res = await apiFetch(`/admin/accounts/${encodeURIComponent(accId)}`, { method: 'DELETE' });
+        if (res.ok) {
+          showToast(`Аккаунт ${accId} удалён`);
+          if (state.accountId === accId) {
+            state.accountId = 'shop_1551443';
+          }
+          await refreshDashboard();
+        } else {
+          showToast((res.data && res.data.error) || 'Не удалось удалить аккаунт', 'error');
         }
         return;
       }
@@ -2418,9 +2490,9 @@
       const overlayPreset = target.closest('[data-overlay-preset]');
       if (overlayPreset) {
         const presets = {
-          me: { method: 'GET', path: '/me', opid: 'get_shop_me_custom', summary: 'Настройки магазина ЮKassa' },
-          payouts: { method: 'POST', path: '/payouts', opid: 'post_payouts_custom', summary: 'Создать выплату' },
-          cancel_invoice: { method: 'POST', path: '/invoices/{invoice_id}/cancel', opid: 'post_invoices_cancel', summary: 'Отменить выставленный счёт' }
+          invoices_list: { method: 'GET', path: '/invoices', opid: 'get_invoices', summary: 'Список выставленных счетов магазина' },
+          cancel_invoice: { method: 'POST', path: '/invoices/{invoice_id}/cancel', opid: 'post_invoices_cancel', summary: 'Отменить выставленный счёт' },
+          webhook_detail: { method: 'GET', path: '/webhooks/{webhook_id}', opid: 'get_webhooks_webhook_id', summary: 'Получить детали подписки вебхука по ID' }
         };
         const p = presets[overlayPreset.dataset.overlayPreset];
         if (p) {
@@ -2708,7 +2780,8 @@
             action_name: $('wh-action').value.trim(),
             argument_mapping: mapping,
             dry_run: $('wh-dry-run').checked,
-            enabled: true
+            enabled: true,
+            account_id: state.accountId
           }
         });
         if (res.ok) {

@@ -2064,6 +2064,8 @@ code {
   line-height: 1.55;
   color: var(--ink);
   overflow-x: auto;
+  max-width: 100%;
+  box-sizing: border-box;
   max-height: 360px;
 }
 

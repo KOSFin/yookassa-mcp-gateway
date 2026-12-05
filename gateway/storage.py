@@ -150,12 +150,18 @@ class GatewayStorage:
                     event TEXT NOT NULL,
                     rule_id TEXT NOT NULL,
                     action_name TEXT NOT NULL,
+                    account_id TEXT NOT NULL DEFAULT 'shop_1551443',
                     dry_run INTEGER NOT NULL,
                     status TEXT NOT NULL,
                     result_json TEXT,
                     error TEXT
                 )
                 """
+            )
+            self._ensure_column(
+                "webhook_deliveries",
+                "account_id",
+                "account_id TEXT NOT NULL DEFAULT 'shop_1551443'",
             )
 
     def close(self) -> None:
@@ -568,9 +574,9 @@ class GatewayStorage:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO webhook_deliveries (
-                    id, timestamp, event, rule_id, action_name, dry_run, status, result_json, error
+                    id, timestamp, event, rule_id, action_name, account_id, dry_run, status, result_json, error
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     entry["id"],
@@ -578,6 +584,7 @@ class GatewayStorage:
                     entry["event"],
                     entry["rule_id"],
                     entry["action_name"],
+                    str(entry.get("account_id") or "shop_1551443"),
                     1 if entry.get("dry_run") else 0,
                     entry["status"],
                     result_json,
@@ -589,7 +596,7 @@ class GatewayStorage:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT id, timestamp, event, rule_id, action_name, dry_run, status, result_json, error
+                SELECT id, timestamp, event, rule_id, action_name, account_id, dry_run, status, result_json, error
                 FROM webhook_deliveries
                 ORDER BY rowid DESC
                 LIMIT ?
@@ -605,6 +612,7 @@ class GatewayStorage:
                     "event": row["event"],
                     "rule_id": row["rule_id"],
                     "action_name": row["action_name"],
+                    "account_id": row["account_id"] or "shop_1551443",
                     "dry_run": bool(row["dry_run"]),
                     "status": row["status"],
                     "result": json.loads(row["result_json"]) if row["result_json"] is not None else None,

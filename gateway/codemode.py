@@ -15,7 +15,7 @@ MAX_RESULT_BYTES = 16_384
 JSON_VALUE = TypeAdapter(JsonValue)
 
 
-def compact_schema(schema: dict[str, Any], max_depth: int = 3) -> dict[str, Any]:
+def compact_schema(schema: dict[str, Any], max_depth: int = 5) -> dict[str, Any]:
     """Produce a concise JSON Schema resolving local $defs and stripping verbose prose."""
     defs = schema.get("$defs", {}) if isinstance(schema, dict) else {}
 
@@ -25,9 +25,10 @@ def compact_schema(schema: dict[str, Any], max_depth: int = 3) -> dict[str, Any]
         ref = node.get("$ref")
         if isinstance(ref, str) and ref.startswith("#/$defs/"):
             key = ref[len("#/$defs/") :]
-            if key in seen or depth >= max_depth:
-                return {"$ref": key}
             target = defs.get(key)
+            if key in seen or depth >= max_depth:
+                stub_type = target.get("type", "object") if isinstance(target, dict) else "object"
+                return {"type": stub_type}
             if isinstance(target, dict):
                 merged = {k: v for k, v in node.items() if k != "$ref"}
                 return walk({**target, **merged}, depth, seen | {key})

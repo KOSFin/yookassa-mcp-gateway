@@ -1267,19 +1267,22 @@ def create_gateway(
                 body = await request.json()
                 if not isinstance(body, dict):
                     raise ValueError("Expected JSON object")
+                acc_id = _request_account_hint(request, body) or DEFAULT_ACCOUNT_ID
                 action_name = str(body.get("action_name", "")).strip()
-                registry.get(action_name)
+                _account_registry(acc_id).get(action_name)
                 rule = webhooks.add_rule(
                     event=str(body.get("event", "")),
                     action_name=action_name,
                     argument_mapping=dict(body.get("argument_mapping") or {}),
                     dry_run=bool(body.get("dry_run", False)),
                     enabled=bool(body.get("enabled", True)),
+                    account_id=acc_id,
                 )
                 return JSONResponse({"rule": rule.to_dict()}, status_code=201)
             except (TypeError, ValueError) as exc:
                 return JSONResponse({"error": str(exc)}, status_code=422)
-        return JSONResponse({"rules": webhooks.list_rules()})
+        acc_filter = _request_account_hint(request)
+        return JSONResponse({"rules": webhooks.list_rules(account_id=acc_filter)})
 
     @mcp.custom_route("/webhooks/rules/{rule_id}", methods=["DELETE"])
     async def delete_webhook_rule(request: Request) -> JSONResponse:
@@ -1296,7 +1299,8 @@ def create_gateway(
             if cfg.demo_mode and request.method == "GET":
                 return JSONResponse({"deliveries": []})
             return denied
-        return JSONResponse({"deliveries": webhooks.list_deliveries()})
+        acc_filter = _request_account_hint(request)
+        return JSONResponse({"deliveries": webhooks.list_deliveries(account_id=acc_filter)})
 
     @mcp.custom_route("/webhooks/simulate", methods=["POST"])
     async def simulate_webhook(request: Request) -> JSONResponse:
@@ -1311,8 +1315,11 @@ def create_gateway(
             payload = await request.json()
         except ValueError:
             return JSONResponse({"error": "Expected JSON payload"}, status_code=400)
+        acc_filter = _request_account_hint(request)
         try:
-            report = await webhooks.process_webhook(payload, run_execute_fn=_run_execute, force_dry_run=True)
+            report = await webhooks.process_webhook(
+                payload, run_execute_fn=_run_execute, force_dry_run=True, account_id=acc_filter,
+            )
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         return JSONResponse({**report, "simulated": True, "dry_run": True})
@@ -1496,13 +1503,14 @@ def create_gateway(
                 for item in agents.list_agents() if admin and item["account_id"] == account_id
             ],
             "webhooks_rules": [
-                project(item, ("id", "event", "action_name", "enabled", "dry_run"))
-                for item in webhooks.list_rules()
-            ] if admin and account_id == DEFAULT_ACCOUNT_ID else [],
+                project(item, ("id", "event", "action_name", "account_id", "enabled", "dry_run"))
+                for item in webhooks.list_rules(account_id=account_id)
+            ] if admin else [],
             "webhooks_events": [
-                project(item, ("id", "timestamp", "event", "rule_id", "action_name", "status", "dry_run", "simulated"))
-                for item in webhooks.list_deliveries()
-            ] if admin and account_id == DEFAULT_ACCOUNT_ID else [],
+                project(item, ("id", "timestamp", "event", "rule_id", "action_name", "account_id", "status", "dry_run", "simulated"))
+                for item in webhooks.list_deliveries(account_id=account_id)
+            ] if admin else [],
+            "overlay_ops": manager.list_overlay_ops(),
             "accounts": [item for item in accounts_reg.list_accounts() if item["id"] == account_id],
             "events": events,
         })

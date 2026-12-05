@@ -13,6 +13,7 @@ from uuid import uuid4
 
 from pydantic import JsonValue
 
+from gateway.actions import DEFAULT_ACCOUNT_ID
 from gateway.executor import Plan
 from gateway.scopes import AgentContext
 
@@ -43,6 +44,7 @@ class WebhookRule:
     dry_run: bool = False
     enabled: bool = True
     created_at: str = ""
+    account_id: str = DEFAULT_ACCOUNT_ID
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -57,6 +59,7 @@ class WebhookRule:
             dry_run=bool(data.get("dry_run", False)),
             enabled=bool(data.get("enabled", True)),
             created_at=str(data.get("created_at") or _utc_now_iso()),
+            account_id=str(data.get("account_id") or DEFAULT_ACCOUNT_ID).strip() or DEFAULT_ACCOUNT_ID,
         )
 
 
@@ -103,6 +106,7 @@ class WebhookEngine:
         argument_mapping: dict[str, str],
         dry_run: bool = False,
         enabled: bool = True,
+        account_id: str = DEFAULT_ACCOUNT_ID,
     ) -> WebhookRule:
         clean_event = event.strip()
         clean_action = action_name.strip()
@@ -110,6 +114,7 @@ class WebhookEngine:
             raise ValueError("Событие вебхука (event) не может быть пустым")
         if not clean_action:
             raise ValueError("Имя действия (action_name) не может быть пустым")
+        clean_acc = str(account_id or DEFAULT_ACCOUNT_ID).strip() or DEFAULT_ACCOUNT_ID
         rule = WebhookRule(
             id=f"whr_{uuid4().hex[:10]}",
             event=clean_event,
@@ -118,6 +123,7 @@ class WebhookEngine:
             dry_run=dry_run,
             enabled=enabled,
             created_at=_utc_now_iso(),
+            account_id=clean_acc,
         )
         self._rules[rule.id] = rule
         self._persist()
@@ -129,10 +135,16 @@ class WebhookEngine:
             self._persist()
         return removed
 
-    def list_rules(self) -> list[dict[str, Any]]:
+    def list_rules(self, account_id: str | None = None) -> list[dict[str, Any]]:
+        if account_id:
+            clean_acc = str(account_id).strip()
+            return [r.to_dict() for r in self._rules.values() if r.account_id == clean_acc]
         return [r.to_dict() for r in self._rules.values()]
 
-    def list_deliveries(self) -> list[dict[str, Any]]:
+    def list_deliveries(self, account_id: str | None = None) -> list[dict[str, Any]]:
+        if account_id:
+            clean_acc = str(account_id).strip()
+            return [d for d in self._deliveries if str(d.get("account_id") or DEFAULT_ACCOUNT_ID) == clean_acc]
         return list(self._deliveries)
 
     def clear_all(self) -> None:
@@ -147,6 +159,7 @@ class WebhookEngine:
         *,
         run_execute_fn: Callable[..., Awaitable[dict[str, JsonValue]]],
         force_dry_run: bool = False,
+        account_id: str | None = None,
     ) -> dict[str, Any]:
         """Run matching rules. ``force_dry_run`` (simulator) overrides every rule to dry_run=True."""
         if not isinstance(payload, dict) or payload.get("type") != "notification":
@@ -156,7 +169,11 @@ class WebhookEngine:
         if not isinstance(event, str) or not event.strip() or not isinstance(obj, dict):
             raise ValueError("Уведомление вебхука должно содержать строковое 'event' и объект 'object'")
 
-        matched = [r for r in self._rules.values() if r.enabled and r.event == event]
+        clean_acc = str(account_id).strip() if account_id else None
+        matched = [
+            r for r in self._rules.values()
+            if r.enabled and r.event == event and (clean_acc is None or r.account_id == clean_acc)
+        ]
         executions: list[dict[str, Any]] = []
 
         for rule in matched:
@@ -173,7 +190,7 @@ class WebhookEngine:
                 result = await run_execute_fn(
                     plan_obj,
                     dry_run=dry_run,
-                    agent_override=AgentContext(name=f"webhook:{event}", role="admin"),
+                    agent_override=AgentContext(name=f"webhook:{event}", role="admin", account_id=rule.account_id),
                 )
                 status = (
                     "approval_required"
@@ -186,6 +203,7 @@ class WebhookEngine:
                     "event": event,
                     "rule_id": rule.id,
                     "action_name": rule.action_name,
+                    "account_id": rule.account_id,
                     "dry_run": dry_run,
                     "simulated": force_dry_run,
                     "status": status,
@@ -199,6 +217,7 @@ class WebhookEngine:
                     "event": event,
                     "rule_id": rule.id,
                     "action_name": rule.action_name,
+                    "account_id": rule.account_id,
                     "dry_run": dry_run,
                     "simulated": force_dry_run,
                     "status": "error",

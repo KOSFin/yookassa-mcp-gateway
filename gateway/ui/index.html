@@ -665,9 +665,9 @@
                 <button type="button" class="info-btn" data-tip="Overlay" aria-label="Что такое OpenAPI Overlay">i</button>
               </div>
               <div class="preset-chips">
-                <button type="button" class="btn btn-secondary btn-xs" data-overlay-preset="me">GET /me</button>
-                <button type="button" class="btn btn-secondary btn-xs" data-overlay-preset="payouts">POST /payouts</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-overlay-preset="invoices_list">GET /invoices</button>
                 <button type="button" class="btn btn-secondary btn-xs" data-overlay-preset="cancel_invoice">POST /invoices/{invoice_id}/cancel</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-overlay-preset="webhook_detail">GET /webhooks/{webhook_id}</button>
               </div>
               <form id="overlay-form" class="form-stack">
                 <div class="form-grid-3">
@@ -1229,6 +1229,7 @@
           <input type="text" id="account-login-nick" class="input" placeholder="shop_1551443" />
           <button type="submit" class="btn btn-secondary btn-sm">Переключить</button>
         </form>
+        <div id="settings-accounts-list" style="margin-top:10px" hidden></div>
       </div>
 
       <div class="drawer-section">
