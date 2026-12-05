@@ -697,6 +697,10 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
                 assert "Подключение и роли" in ui_resp.text
                 assert "Вебхуки ЮKassa" in ui_resp.text
                 assert "Витрина готовых бизнес-пакетов" in ui_resp.text
+                assert "btn-reset-all" in ui_resp.text
+                assert "btn-add-overlay" in ui_resp.text
+                assert "btn-save-custom-role" in ui_resp.text
+                assert "account-select" in ui_resp.text
 
                 # Playground /api/search, /api/execute, /api/actions
                 s_resp = (

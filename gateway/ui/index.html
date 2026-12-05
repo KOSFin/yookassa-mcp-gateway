@@ -408,6 +408,28 @@
     .muted { color: var(--muted); font-size: 0.83rem; }
     .row-gap { display: flex; flex-direction: column; gap: 0.65rem; }
     .btn-group { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+    .tool-picker {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 0.45rem;
+      max-block-size: 220px;
+      overflow-y: auto;
+      padding: 0.55rem;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--surface);
+    }
+    .tool-pick-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 0.4rem;
+      font-size: 0.8rem;
+      padding: 0.25rem 0.4rem;
+      border-radius: 6px;
+      background: var(--surface-alt);
+    }
+    .tool-pick-row select { padding: 0.2rem 0.35rem; font-size: 0.78rem; }
     .status-toast {
       position: fixed;
       inset-block-end: 1rem;
@@ -433,6 +455,10 @@
         <div id="source-line" class="subtitle mono">OpenAPI: — | REST: —</div>
       </div>
       <div class="toolbar">
+        <select id="account-select" title="Активный аккаунт магазина ЮKassa (изоляция кастомных действий и пакетов)">
+          <option value="shop_1551443">Магазин 1551443 (основной)</option>
+          <option value="shop_2049102">Магазин 2049102 (второй демо)</option>
+        </select>
         <label class="switch-label" title="Требовать подтверждение человеком для возвратов, удалений и крупных сумм">
           <input type="checkbox" id="hitl-toggle">
           <span>Подтверждение (HITL)</span>
@@ -441,8 +467,9 @@
           <input type="checkbox" id="autorefresh-toggle" checked>
           <span>Автообновление 2с</span>
         </label>
-        <button type="button" id="btn-admin-key" class="small" hidden>Ключ админа</button>
+        <button type="button" id="btn-admin-key" class="small" title="ADMIN_API_KEY защищает панель владельца, сброс, роли, HITL и выпуск MCP-ключей" hidden>Ключ админа</button>
         <button type="button" id="btn-reload" class="primary">Обновить OpenAPI</button>
+        <button type="button" id="btn-reset-all" class="small danger" title="Удалить добавленные OpenAPI, кастомные действия, кастомные роли, ключи, вебхуки, HITL и обнулить метрики">Сбросить всё</button>
         <a class="btn-link" href="/skill" download="SKILL.md">Скачать SKILL.md</a>
       </div>
     </header>
@@ -483,8 +510,35 @@
 
     <!-- TAB 1: MAPPING -->
     <div role="tabpanel" id="panel-mapping" aria-labelledby="tab-mapping">
-      <div class="panel-box">
-        <div id="diff-banner" class="diff-banner">
+      <div class="panel-box row-gap">
+        <section class="subcard row-gap">
+          <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+            <strong>Живое добавление OpenAPI-метода (без перезапуска шлюза)</strong>
+            <div class="btn-group">
+              <button type="button" class="small" id="preset-ov-me">Пресет: GET /v3/me</button>
+              <button type="button" class="small" id="preset-ov-payout">Пресет: POST /v3/payouts</button>
+              <button type="button" class="small" id="preset-ov-invoice-cancel">Пресет: POST /v3/invoices/{invoice_id}/cancel</button>
+            </div>
+          </div>
+          <div class="filter-row" style="margin-block-end:0;">
+            <select id="ov-method" style="inline-size:96px;">
+              <option value="POST">POST</option>
+              <option value="GET">GET</option>
+              <option value="PUT">PUT</option>
+              <option value="PATCH">PATCH</option>
+              <option value="DELETE">DELETE</option>
+            </select>
+            <input type="text" id="ov-path" placeholder="/v3/custom_endpoint" value="/v3/me" style="flex:1.4; min-inline-size:180px;">
+            <input type="text" id="ov-opid" placeholder="operationId (напр. get_merchant_info)" value="get_merchant_info" style="flex:1; min-inline-size:160px;">
+            <input type="text" id="ov-summary" placeholder="Описание для search" value="Получить профиль подключённого магазина ЮKassa" style="flex:1.6; min-inline-size:200px;">
+            <input type="text" id="ov-tag" placeholder="Тег" value="Settings" style="inline-size:110px;">
+            <input type="text" id="ov-fields" placeholder="Поля (amount:integer*,reason)" value="" style="flex:1; min-inline-size:150px;" title="Для POST/PUT/PATCH пойдёт в body, для GET/DELETE — в query. * означает обязательное поле.">
+            <button type="button" class="primary" id="btn-add-overlay">Добавить в OpenAPI</button>
+          </div>
+          <div id="overlay-list" class="btn-group"></div>
+        </section>
+
+        <div id="diff-banner" class="diff-banner" style="margin-block-end:0;">
           <span id="diff-text">Загрузка данных сопоставления OpenAPI ↔ MCP...</span>
           <span class="muted">Нажмите на любую строку, чтобы сравнить исходный OpenAPI и скомпилированную MCP-схему.</span>
         </div>
@@ -575,8 +629,15 @@
     <!-- TAB 3: CUSTOM ACTIONS + PACKS -->
     <div role="tabpanel" id="panel-actions" aria-labelledby="tab-actions" hidden>
       <div class="panel-box row-gap">
+        <div class="diff-banner" style="margin-block-end:0;">
+          <span>
+            <strong>Что такое кастомные действия и пакеты:</strong>
+            это сохранённые макро-сценарии (несколько шагов REST внутри 1 вызова <code class="mono">execute</code>). Готовые пакеты ниже добавляются в выбранный аккаунт и сразу видны в <code class="mono">search</code>.
+          </span>
+          <span id="actions-account-label" class="badge custom">Аккаунт: shop_1551443</span>
+        </div>
         <div>
-          <h2 style="margin:0 0 0.55rem; font-size:1.05rem;">Витрина готовых бизнес-пакетов (установка в 1 клик)</h2>
+          <h2 style="margin:0 0 0.55rem; font-size:1.05rem;">Витрина готовых бизнес-пакетов (добавление сценариев в аккаунт)</h2>
           <div id="packs-grid" class="cards-grid"></div>
         </div>
         <div class="split-grid">
@@ -673,15 +734,24 @@
           </section>
 
           <section class="subcard row-gap">
-            <h2 style="margin:0; font-size:1.05rem;">Выпуск API-ключа для нового агента</h2>
+            <h2 style="margin:0; font-size:1.05rem;">Выпуск MCP-ключа для агента</h2>
             <div class="filter-row" style="margin-block-end:0;">
-              <input type="text" id="new-agent-name" placeholder="Название (например: Бот поддержки)" style="flex:2;">
+              <input type="text" id="new-agent-name" placeholder="Название (например: Бот поддержки)" style="flex:1.4; min-inline-size:160px;">
               <select id="new-agent-role" style="flex:1;">
                 <option value="support">support</option>
                 <option value="analyst">analyst</option>
                 <option value="admin">admin</option>
               </select>
+              <select id="new-agent-account" style="flex:1;">
+                <option value="shop_1551443">shop_1551443</option>
+                <option value="shop_2049102">shop_2049102</option>
+              </select>
+              <input type="number" id="new-agent-max-amt" placeholder="Лимит коп." min="0" step="100" style="inline-size:115px;" title="Необязательно: индивидуальный лимит суммы в копейках">
               <button type="button" class="primary" id="btn-create-agent">Выпустить ключ</button>
+            </div>
+            <div class="filter-row" style="margin-block-end:0;">
+              <input type="text" id="new-agent-allow" placeholder="Доп. разрешить инструменты (через запятую, опц.)" style="flex:1; min-inline-size:200px;">
+              <input type="text" id="new-agent-deny" placeholder="Запретить инструменты (через запятую, опц.)" style="flex:1; min-inline-size:200px;">
             </div>
             <div id="issued-token-box" class="impact-box" hidden>
               <strong>Новый токен создан (сохраните и подставьте в конфиг):</strong>
@@ -692,7 +762,7 @@
                 <thead>
                   <tr>
                     <th>Агент</th>
-                    <th>Роль</th>
+                    <th>Роль / Аккаунт</th>
                     <th>Токен</th>
                     <th>Управление</th>
                   </tr>
@@ -702,6 +772,26 @@
             </div>
           </section>
         </div>
+
+        <section class="subcard row-gap">
+          <h2 style="margin:0; font-size:1.05rem;">Конструктор кастомной роли доступа</h2>
+          <div class="filter-row" style="margin-block-end:0;">
+            <input type="text" id="cr-name" placeholder="ID роли (латиница, напр. refunds_only)" style="flex:1; min-inline-size:170px;">
+            <input type="text" id="cr-label" placeholder="Название роли (напр. Оператор возвратов)" style="flex:1.2; min-inline-size:190px;">
+            <input type="number" id="cr-max-amt" placeholder="Лимит суммы (коп.)" min="0" step="100" style="inline-size:140px;">
+            <div class="btn-group">
+              <label class="switch-label"><input type="checkbox" class="cr-method" value="GET" checked><span>GET</span></label>
+              <label class="switch-label"><input type="checkbox" class="cr-method" value="POST"><span>POST</span></label>
+              <label class="switch-label"><input type="checkbox" class="cr-method" value="PUT"><span>PUT</span></label>
+              <label class="switch-label"><input type="checkbox" class="cr-method" value="PATCH"><span>PATCH</span></label>
+              <label class="switch-label"><input type="checkbox" class="cr-method" value="DELETE"><span>DELETE</span></label>
+            </div>
+            <label class="switch-label"><input type="checkbox" id="cr-save-actions"><span>Может save_action</span></label>
+            <button type="button" class="primary" id="btn-save-custom-role">Сохранить роль</button>
+          </div>
+          <div class="muted">Точечные правила по инструментам (необязательно — переопределяют выбранные HTTP-методы):</div>
+          <div id="cr-tools-picker" class="tool-picker"></div>
+        </section>
 
         <div>
           <h2 style="margin:0 0 0.55rem; font-size:1.05rem;">Матрица ролей доступа</h2>
@@ -842,8 +932,8 @@
 
   <!-- MODAL: ADMIN API KEY -->
   <dialog id="admin-dialog" class="compact" aria-labelledby="admin-dialog-title">
-    <h2 id="admin-dialog-title" style="margin-block-start:0;">Авторизация администратора</h2>
-    <p class="muted">Шлюз защищён <code>ADMIN_API_KEY</code>. Введите ключ для доступа к HITL, ролям, вебхукам и песочнице:</p>
+    <h2 id="admin-dialog-title" style="margin-block-start:0;">Авторизация владельца шлюза</h2>
+    <p class="muted"><code>ADMIN_API_KEY</code> — пароль администратора самого шлюза (не токен ЮKassa). Он закрывает панель управления, сброс, роли, HITL и выпуск MCP-ключей, когда сервис открыт в интернете.</p>
     <input type="password" id="admin-key-input" placeholder="Вставьте ADMIN_API_KEY" autocomplete="current-password">
     <div class="dialog-actions">
       <button type="button" id="admin-key-clear">Сбросить</button>
@@ -865,13 +955,23 @@
       packs: [],
       roles: [],
       agents: [],
+      accounts: [
+        { id: "shop_1551443", label: "Магазин 1551443 (основной)" },
+        { id: "shop_2049102", label: "Магазин 2049102 (второй демо)" },
+      ],
       knownTokens: {},
       whRules: [],
       whDeliveries: [],
       mapSource: "all",
       mapText: "",
+      overlayPickerSig: "",
       confirmCallback: null,
     };
+
+    function selectedAccountId() {
+      const sel = document.getElementById("account-select");
+      return (sel && sel.value) || "shop_1551443";
+    }
 
     const PRESETS = {
       chain: {
@@ -1017,7 +1117,14 @@
       const t = m.totals;
       document.getElementById("kpi-session-saved").textContent = `${t.net_tokens_saved} ток.`;
       document.getElementById("kpi-session-sub").textContent =
-        `Сэкономлено раундов LLM: ${t.llm_roundtrips_saved} | REST-вызовов: ${t.total_rest_calls}`;
+        `Наивно: ${t.naive_session_tokens} vs Шлюз: ${t.gateway_session_tokens} ток. | Раундов: ${t.llm_roundtrips_saved} | REST: ${t.total_rest_calls}`;
+
+      const accSel = document.getElementById("account-select");
+      const curAcc = accSel.value || "shop_1551443";
+      accSel.replaceChildren(...state.accounts.map((a) => el("option", { value: a.id }, a.label)));
+      if ([...accSel.options].some((o) => o.value === curAcc)) accSel.value = curAcc;
+      const accBadge = document.getElementById("actions-account-label");
+      if (accBadge) accBadge.textContent = `Аккаунт: ${selectedAccountId()}`;
 
       const pending = state.approvals.filter((a) => a.status === "pending").length;
       document.getElementById("kpi-hitl").textContent = pending > 0 ? `${pending} ожидают!` : "0 ожидают";
@@ -1036,6 +1143,31 @@
         (added.length ? ` (${added.join(", ")})` : "") +
         (removed.length ? ` | Удалено: ${removed.join(", ")}` : "");
 
+      const ovBox = document.getElementById("overlay-list");
+      const ops = data.overlay_ops || [];
+      if (!ops.length) {
+        ovBox.replaceChildren(el("span", { className: "muted" }, "Добавленных вручную OpenAPI-операций пока нет. Выберите пресет или заполните поля выше."));
+      } else {
+        ovBox.replaceChildren(
+          el("span", { className: "muted" }, `Активные overlay-операции (${ops.length}):`),
+          ...ops.map((op) => {
+            const chip = el("span", { className: "btn-group", style: "align-items:center; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.2rem 0.45rem;" });
+            chip.append(el("span", { className: "mono", style: "font-size:0.8rem;" }, `${op.method} ${op.path} → ${op.operation_id}`));
+            const delBtn = el("button", { type: "button", className: "small danger" }, "✕");
+            delBtn.title = `Удалить ${op.operation_id}`;
+            delBtn.addEventListener("click", async () => {
+              try {
+                await apiJson(`/openapi/custom/${encodeURIComponent(op.operation_id)}`, { method: "DELETE" });
+                showToast(`Удалена OpenAPI-операция: ${op.operation_id}`);
+                await refreshAll();
+              } catch (err) { showToast(err.message, true); }
+            });
+            chip.append(delBtn);
+            return chip;
+          })
+        );
+      }
+
       const container = document.getElementById("mapping-list");
       const needle = state.mapText.trim().toLowerCase();
       const filtered = data.items.filter((item) => {
@@ -1051,6 +1183,7 @@
         const leftTop = el("div", { className: "btn-group" });
         leftTop.append(sourceBadge(item.source));
         leftTop.append(el("span", { className: "mono", style: "font-weight:700;" }, `${item.method} ${item.path}`));
+        if (item.is_overlay) leftTop.append(el("span", { className: "badge warn" }, "OVERLAY"));
         if (item.is_new) leftTop.append(el("span", { className: "badge ok" }, "NEW"));
         left.append(leftTop);
 
@@ -1094,12 +1227,15 @@
         card.append(head);
         card.append(el("div", { className: "muted" }, pack.description));
         card.append(el("div", { className: "mono muted" }, `Состав: ${pack.actions.map((a) => a.name).join(", ")}`));
-        const btn = el("button", { type: "button", className: pack.compatible ? "small primary" : "small" }, pack.compatible ? "Установить пакет (1 клик)" : `Нет операций: ${pack.missing_tools.join(", ")}`);
+        const btn = el("button", { type: "button", className: pack.compatible ? "small primary" : "small" }, pack.compatible ? "Добавить в аккаунт" : `Нет операций: ${pack.missing_tools.join(", ")}`);
         btn.disabled = !pack.compatible;
         btn.addEventListener("click", async () => {
           try {
-            const res = await apiJson(`/packs/${encodeURIComponent(pack.id)}/install`, { method: "POST" });
-            showToast(`Установлено действий: ${res.count}`);
+            const res = await apiJson(`/packs/${encodeURIComponent(pack.id)}/install`, {
+              method: "POST",
+              body: JSON.stringify({ account_id: selectedAccountId() }),
+            });
+            showToast(`Добавлено сценариев в ${selectedAccountId()}: ${res.count}`);
             await refreshAll();
           } catch (err) {
             showToast(err.message, true);
@@ -1116,6 +1252,7 @@
         tr.append(el("td", { "data-label": "Имя", className: "mono" }, act.name));
         tr.append(el("td", { "data-label": "Описание" }, act.description));
         const tagsTd = el("td", { "data-label": "Теги" });
+        if (act.account_id) tagsTd.append(el("span", { className: "badge ok", style: "margin-inline-end:0.25rem;" }, act.account_id));
         (act.tags || []).forEach((t) => tagsTd.append(el("span", { className: "badge custom", style: "margin-inline-end:0.25rem;" }, t)));
         tr.append(tagsTd);
 
@@ -1219,10 +1356,54 @@
       const prevVal = sel.value;
       const opts = [el("option", { value: "" }, "Без токена (роль по умолчанию)")];
       state.agents.forEach((ag) => {
-        opts.push(el("option", { value: ag.id }, `${ag.name} (${ag.role})`));
+        opts.push(el("option", { value: ag.id }, `${ag.name} (${ag.role} · ${ag.account_id || "shop_1551443"})`));
       });
       sel.replaceChildren(...opts);
       if ([...sel.options].some((o) => o.value === prevVal)) sel.value = prevVal;
+
+      const pgRoleSel = document.getElementById("pg-role-select");
+      const prevPgRole = pgRoleSel.value || "admin";
+      if (state.roles.length) {
+        pgRoleSel.replaceChildren(
+          ...state.roles.map((r) => el("option", { value: r.name }, `${r.name} — ${r.label}`))
+        );
+        if ([...pgRoleSel.options].some((o) => o.value === prevPgRole)) pgRoleSel.value = prevPgRole;
+      }
+
+      const newRoleSel = document.getElementById("new-agent-role");
+      const prevNewRole = newRoleSel.value || "support";
+      if (state.roles.length) {
+        newRoleSel.replaceChildren(
+          ...state.roles.map((r) => el("option", { value: r.name }, `${r.name} (${r.label})`))
+        );
+        if ([...newRoleSel.options].some((o) => o.value === prevNewRole)) newRoleSel.value = prevNewRole;
+      }
+
+      const newAccSel = document.getElementById("new-agent-account");
+      const prevNewAcc = newAccSel.value || selectedAccountId();
+      newAccSel.replaceChildren(...state.accounts.map((a) => el("option", { value: a.id }, a.label)));
+      if ([...newAccSel.options].some((o) => o.value === prevNewAcc)) newAccSel.value = prevNewAcc;
+
+      const items = (state.mapping && state.mapping.items) || [];
+      const sig = items.map((i) => `${i.name}:${i.method}`).join("|");
+      if (sig && sig !== state.overlayPickerSig) {
+        state.overlayPickerSig = sig;
+        const picker = document.getElementById("cr-tools-picker");
+        picker.replaceChildren(
+          ...items.map((it) => {
+            const row = el("div", { className: "tool-pick-row" });
+            row.append(el("span", { className: "mono" }, `${it.name} (${it.method})`));
+            const tSel = el("select", { "data-tool": it.name });
+            tSel.append(
+              el("option", { value: "auto" }, "По методу"),
+              el("option", { value: "allow" }, "Разрешить"),
+              el("option", { value: "deny" }, "Запретить")
+            );
+            row.append(tSel);
+            return row;
+          })
+        );
+      }
 
       updateWizardSnippet();
 
@@ -1230,8 +1411,14 @@
       const rows = state.agents.map((ag) => {
         const tr = el("tr");
         tr.append(el("td", { "data-label": "Агент" }, ag.name));
-        const rTd = el("td", { "data-label": "Роль" });
-        rTd.append(el("span", { className: ag.role === "admin" ? "badge custom" : ag.role === "support" ? "badge warn" : "badge ok" }, ag.role));
+        const rTd = el("td", { "data-label": "Роль / Аккаунт" });
+        const roleGrp = el("div", { className: "btn-group" });
+        roleGrp.append(el("span", { className: ag.role === "admin" ? "badge custom" : ag.role === "support" ? "badge warn" : "badge ok" }, ag.role));
+        roleGrp.append(el("span", { className: "badge openapi" }, ag.account_id || "shop_1551443"));
+        if (ag.max_amount_minor != null) roleGrp.append(el("span", { className: "badge warn" }, `≤${ag.max_amount_minor}к`));
+        if ((ag.allowed_tools || []).length) roleGrp.append(el("span", { className: "badge ok" }, `+${ag.allowed_tools.length}`));
+        if ((ag.denied_tools || []).length) roleGrp.append(el("span", { className: "badge err" }, `-${ag.denied_tools.length}`));
+        rTd.append(roleGrp);
         tr.append(rTd);
         tr.append(el("td", { "data-label": "Токен", className: "mono" }, ag.token_preview));
         const opTd = el("td", { "data-label": "Управление" });
@@ -1262,12 +1449,38 @@
       rolesGrid.replaceChildren(
         ...state.roles.map((r) => {
           const card = el("article", { className: "subcard row-gap" });
-          const head = el("div", { style: "display:flex; justify-content:space-between; align-items:center;" });
+          const head = el("div", { style: "display:flex; justify-content:space-between; align-items:center; gap:0.4rem;" });
           head.append(el("strong", {}, `${r.label} (${r.name})`));
-          head.append(el("span", { className: "badge ok" }, `${r.allowed_tools_count} инстр.`));
+          const badges = el("div", { className: "btn-group" });
+          badges.append(el("span", { className: r.builtin ? "badge openapi" : "badge custom" }, r.builtin ? "Встроенная" : "Кастомная"));
+          badges.append(el("span", { className: "badge ok" }, `${r.allowed_tools_count} инстр.`));
+          head.append(badges);
           card.append(head);
-          card.append(el("div", { className: "muted" }, r.description));
-          card.append(el("div", { className: "mono muted" }, `Методы: ${r.allowed_methods.join(", ")} | save_action: ${r.can_save_actions ? "да" : "нет"}`));
+          card.append(el("div", { className: "muted" }, r.description || "Пользовательская политика доступа"));
+          const extra = [];
+          if (r.max_amount_minor != null) extra.push(`лимит: ${r.max_amount_minor} коп.`);
+          if ((r.allowed_tools || []).length) extra.push(`allow: ${r.allowed_tools.join(",")}`);
+          if ((r.denied_tools || []).length) extra.push(`deny: ${r.denied_tools.join(",")}`);
+          card.append(
+            el(
+              "div",
+              { className: "mono muted" },
+              `Методы: ${r.allowed_methods.join(", ") || "нет"} | save_action: ${r.can_save_actions ? "да" : "нет"}` +
+                (extra.length ? ` | ${extra.join(" | ")}` : "")
+            )
+          );
+          if (!r.builtin) {
+            const delRole = el("button", { type: "button", className: "small danger" }, "Удалить роль");
+            delRole.addEventListener("click", async () => {
+              try {
+                await apiJson(`/roles/${encodeURIComponent(r.name)}`, { method: "DELETE" });
+                showToast(`Удалена роль: ${r.name}`);
+                await refreshAll();
+              } catch (err) { showToast(err.message, true); }
+            });
+            card.append(el("div", {}, ""));
+            card.lastChild.append(delRole);
+          }
           return card;
         })
       );
@@ -1425,13 +1638,15 @@
 
     async function refreshAll() {
       try {
+        const acc = selectedAccountId();
+        const q = `?account_id=${encodeURIComponent(acc)}`;
         const [authSt, health, metrics, mapping, actions, packs, roles, approvals, policy, agents, whRules, whLog] = await Promise.all([
           apiJson("/auth/status").catch(() => ({ admin_auth_enabled: false })),
           apiJson("/health"),
           apiJson("/metrics"),
-          apiJson("/mapping"),
-          apiJson("/actions"),
-          apiJson("/packs"),
+          apiJson(`/mapping${q}`),
+          apiJson(`/actions${q}`),
+          apiJson(`/packs${q}`),
           apiJson("/roles"),
           apiAdminOptional("/approvals"),
           apiAdminOptional("/policy"),
@@ -1452,6 +1667,7 @@
         state.health = health;
         state.metrics = metrics;
         state.mapping = mapping;
+        if (Array.isArray(mapping.accounts) && mapping.accounts.length) state.accounts = mapping.accounts;
         state.actions = actions.actions || [];
         state.approvals = approvals ? (approvals.approvals || []) : [];
         state.policy = policy || { enabled: false, amount_threshold: 10000 };
@@ -1498,10 +1714,81 @@
       }
     });
 
+    document.getElementById("account-select").addEventListener("change", () => refreshAll());
+
     document.getElementById("btn-reload").addEventListener("click", async () => {
       try {
         const rep = await apiJson("/reload", { method: "POST" });
         showToast(`Обновлено: tools=${rep.tools}, новых=${(rep.added || []).length}`);
+        await refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    });
+
+    document.getElementById("btn-reset-all").addEventListener("click", () => {
+      openConfirm(
+        "Сбросить весь шлюз к исходному состоянию?",
+        "Будут удалены добавленные OpenAPI overlay-операции, все кастомные действия, кастомные роли, динамические MCP-ключи, правила вебхуков, HITL-заявки и журнал метрик.",
+        { reset: ["openapi_overlay", "custom_actions", "custom_roles", "agents", "webhooks", "approvals", "metrics"] },
+        "Сбросить всё",
+        true,
+        async () => {
+          const res = await apiJson("/admin/reset", { method: "POST" });
+          state.knownTokens = {};
+          state.overlayPickerSig = "";
+          showToast(`Шлюз сброшен: ${res.tools} базовых инструментов`);
+          await refreshAll();
+        }
+      );
+    });
+
+    function setOverlayForm(method, path, opid, summary, tag, fields) {
+      document.getElementById("ov-method").value = method;
+      document.getElementById("ov-path").value = path;
+      document.getElementById("ov-opid").value = opid;
+      document.getElementById("ov-summary").value = summary;
+      document.getElementById("ov-tag").value = tag;
+      document.getElementById("ov-fields").value = fields;
+    }
+    document.getElementById("preset-ov-me").addEventListener("click", () =>
+      setOverlayForm("GET", "/v3/me", "get_merchant_info", "Получить профиль подключённого магазина ЮKassa", "Settings", "")
+    );
+    document.getElementById("preset-ov-payout").addEventListener("click", () =>
+      setOverlayForm("POST", "/v3/payouts", "create_payout_custom", "Создать выплату самозанятому или на карту", "Payouts", "amount:integer*,description:string")
+    );
+    document.getElementById("preset-ov-invoice-cancel").addEventListener("click", () =>
+      setOverlayForm("POST", "/v3/invoices/{invoice_id}/cancel", "cancel_invoice_custom", "Отменить ранее выставленный счёт", "Invoices", "")
+    );
+
+    function parseOverlayFields(raw) {
+      return raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((tok) => {
+          const required = tok.endsWith("*");
+          const clean = required ? tok.slice(0, -1).trim() : tok;
+          const [name, typ] = clean.split(":").map((x) => x.trim());
+          return { name, type: typ || "string", required };
+        })
+        .filter((f) => f.name);
+    }
+
+    document.getElementById("btn-add-overlay").addEventListener("click", async () => {
+      try {
+        const method = document.getElementById("ov-method").value;
+        const fields = parseOverlayFields(document.getElementById("ov-fields").value);
+        const isBody = ["POST", "PUT", "PATCH"].includes(method);
+        const payload = {
+          method,
+          path: document.getElementById("ov-path").value.trim(),
+          operation_id: document.getElementById("ov-opid").value.trim(),
+          summary: document.getElementById("ov-summary").value.trim(),
+          tag: document.getElementById("ov-tag").value.trim() || "CustomOpenAPI",
+          query_params: isBody ? [] : fields,
+          body_fields: isBody ? fields : [],
+        };
+        const res = await apiJson("/openapi/custom", { method: "POST", body: JSON.stringify(payload) });
+        showToast(`Добавлен OpenAPI метод: ${res.entry.operation_id}`);
         await refreshAll();
       } catch (err) { showToast(err.message, true); }
     });
@@ -1587,7 +1874,11 @@
 
     function selectedRoleHeaders() {
       const role = document.getElementById("pg-role-select").value;
-      return { "X-Agent-Role": role, "X-Agent-Name": `ui-${role}` };
+      return {
+        "X-Agent-Role": role,
+        "X-Agent-Name": `ui-${role}`,
+        "X-Account-Id": selectedAccountId(),
+      };
     }
 
     document.getElementById("btn-run-search").addEventListener("click", async () => {
@@ -1672,11 +1963,12 @@
           name: document.getElementById("act-name").value.trim(),
           description: document.getElementById("act-desc").value.trim(),
           tags,
+          account_id: selectedAccountId(),
           input_schema: JSON.parse(document.getElementById("act-schema").value),
           plan: JSON.parse(document.getElementById("act-plan").value),
         };
         const res = await apiJson("/api/actions", { method: "POST", body: JSON.stringify(payload) });
-        showToast(`Сохранено действие: ${res.name}`);
+        showToast(`Сохранено действие (${selectedAccountId()}): ${res.name}`);
         await refreshAll();
       } catch (err) { showToast(err.message, true); }
     });
@@ -1701,20 +1993,57 @@
       }
     });
 
+    document.getElementById("btn-save-custom-role").addEventListener("click", async () => {
+      try {
+        const methods = [...document.querySelectorAll(".cr-method:checked")].map((cb) => cb.value);
+        const allowTools = [];
+        const denyTools = [];
+        document.querySelectorAll("#cr-tools-picker select[data-tool]").forEach((s) => {
+          const toolName = s.getAttribute("data-tool");
+          if (s.value === "allow") allowTools.push(toolName);
+          else if (s.value === "deny") denyTools.push(toolName);
+        });
+        const maxRaw = document.getElementById("cr-max-amt").value.trim();
+        const payload = {
+          name: document.getElementById("cr-name").value.trim(),
+          label: document.getElementById("cr-label").value.trim(),
+          description: `Кастомная роль (${methods.join(", ") || "по списку инструментов"})`,
+          allowed_methods: methods,
+          allowed_tools: allowTools,
+          denied_tools: denyTools,
+          can_save_actions: document.getElementById("cr-save-actions").checked,
+          max_amount_minor: maxRaw ? Number(maxRaw) : null,
+        };
+        const res = await apiJson("/roles", { method: "POST", body: JSON.stringify(payload) });
+        showToast(`Роль сохранена: ${res.role.label} (${res.role.name})`);
+        await refreshAll();
+      } catch (err) { showToast(err.message, true); }
+    });
+
     document.getElementById("btn-create-agent").addEventListener("click", async () => {
       try {
+        const maxRaw = document.getElementById("new-agent-max-amt").value.trim();
+        const allowList = document.getElementById("new-agent-allow").value.split(",").map((s) => s.trim()).filter(Boolean);
+        const denyList = document.getElementById("new-agent-deny").value.split(",").map((s) => s.trim()).filter(Boolean);
         const res = await apiJson("/agents", {
           method: "POST",
           body: JSON.stringify({
             name: document.getElementById("new-agent-name").value,
             role: document.getElementById("new-agent-role").value,
+            account_id: document.getElementById("new-agent-account").value,
+            max_amount_minor: maxRaw ? Number(maxRaw) : null,
+            allowed_tools: allowList,
+            denied_tools: denyList,
           }),
         });
         state.knownTokens[res.agent.id] = res.token;
         document.getElementById("issued-token-box").hidden = false;
         document.getElementById("issued-token-val").textContent = res.token;
         document.getElementById("new-agent-name").value = "";
-        showToast(`Выпущен ключ для ${res.agent.name} (${res.agent.role})`);
+        document.getElementById("new-agent-max-amt").value = "";
+        document.getElementById("new-agent-allow").value = "";
+        document.getElementById("new-agent-deny").value = "";
+        showToast(`Выпущен ключ для ${res.agent.name} (${res.agent.role} · ${res.agent.account_id})`);
         await refreshAll();
         document.getElementById("wiz-agent").value = res.agent.id;
         updateWizardSnippet();
