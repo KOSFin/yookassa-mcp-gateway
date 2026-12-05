@@ -469,3 +469,68 @@ def test_agent_with_mock_chat_completions():
         assert rounds == 3
 
     asyncio.run(check())
+
+
+def test_agent_verbose_logging(capsys):
+    rounds = 0
+
+    def fake_llm(request):
+        nonlocal rounds
+        rounds += 1
+        if rounds == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "index": 0,
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "c1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "search",
+                                            "arguments": json.dumps({"code": '[t["name"] for t in tools]'}),
+                                        },
+                                    }
+                                ],
+                            },
+                            "finish_reason": "tool_calls",
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "Готово."},
+                        "finish_reason": "stop",
+                    }
+                ]
+            },
+        )
+
+    async def check():
+        async with (
+            serve(create_demo_api()) as url,
+            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0)) as gateway,
+            Client(gateway + "/mcp") as mcp,
+            AsyncOpenAI(
+                api_key="unused",
+                base_url="http://llm.test/v1",
+                http_client=httpx.AsyncClient(transport=httpx.MockTransport(fake_llm)),
+            ) as llm,
+        ):
+            answer = await run_agent(mcp, llm, "stub", "Список инструментов", verbose=True)
+            assert answer == "Готово."
+
+    asyncio.run(check())
+    captured = capsys.readouterr()
+    assert "[round 1] call search" in captured.err
+    assert "[round 2] final answer" in captured.err
