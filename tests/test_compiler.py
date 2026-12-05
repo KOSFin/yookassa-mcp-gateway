@@ -58,6 +58,28 @@ def test_yookassa_catalog_compiles_all_operations_without_network():
             assert meta_param.style == "deepObject"
             assert meta_param.explode is True
 
+            # Validate polymorphic oneOf + discriminator payload on post_payments (confirmation.type == "redirect")
+            Draft202012Validator(payment_create.input_schema).validate(
+                {
+                    "body": {
+                        "amount": {"value": "150.00", "currency": "RUB"},
+                        "capture": True,
+                        "confirmation": {"type": "redirect", "return_url": "https://example.com/return"},
+                        "receipt": {
+                            "customer": {"email": "user@example.com"},
+                            "items": [
+                                {
+                                    "description": "Coffee",
+                                    "quantity": 1,
+                                    "amount": {"value": "150.00", "currency": "RUB"},
+                                    "vat_code": 1,
+                                }
+                            ],
+                        },
+                    }
+                }
+            )
+
             assert await search_catalog(
                 '[t["name"] for t in tools if t["name"] == "get_payments"]', registry, monty
             ) == ["get_payments"]

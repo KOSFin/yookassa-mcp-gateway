@@ -179,6 +179,26 @@ class Schemas:
         self.openapi_30 = document["openapi"].startswith("3.0.")
         self.definitions: dict[str, Any] = {}
         self.names: dict[str, str] = {}
+        self.discriminator_constraints = self._collect_discriminators()
+
+    def _collect_discriminators(self) -> dict[str, dict[str, list[str]]]:
+        constraints: dict[str, dict[str, set[str]]] = {}
+        schemas = self.document.get("components", {}).get("schemas", {})
+        if not isinstance(schemas, dict):
+            return {}
+        for sobj in schemas.values():
+            if not isinstance(sobj, dict):
+                continue
+            disc = sobj.get("discriminator")
+            if not isinstance(disc, dict):
+                continue
+            prop = disc.get("propertyName")
+            mapping = disc.get("mapping")
+            if isinstance(prop, str) and prop and isinstance(mapping, dict):
+                for val, ref in mapping.items():
+                    if isinstance(val, str) and isinstance(ref, str):
+                        constraints.setdefault(ref, {}).setdefault(prop, set()).add(val)
+        return {ref: {p: sorted(vs) for p, vs in props.items()} for ref, props in constraints.items()}
 
     def convert(self, schema: dict | bool) -> dict | bool:
         if isinstance(schema, bool):
@@ -193,7 +213,18 @@ class Schemas:
                     while key in self.names.values():
                         key += "_"
                 self.names[ref] = key
-                self.definitions[key] = self.convert(pointer(self.document, ref))
+                converted = self.convert(pointer(self.document, ref))
+                disc_props = self.discriminator_constraints.get(ref)
+                if disc_props and isinstance(converted, dict):
+                    constraint_schema = {
+                        "type": "object",
+                        "properties": {
+                            prop: ({"const": vals[0]} if len(vals) == 1 else {"enum": vals})
+                            for prop, vals in disc_props.items()
+                        },
+                    }
+                    converted = {"allOf": [converted, constraint_schema]}
+                self.definitions[key] = converted
             key = self.names[ref].replace("~", "~0").replace("/", "~1")
             if self.openapi_30:
                 nullable = bool(result.pop("nullable", False))
