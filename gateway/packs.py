@@ -53,7 +53,7 @@ PACKS: tuple[ActionPack, ...] = (
         id="shop_starter",
         title="Стартовый пакет магазина (Demo API)",
         description="4 готовых бизнес-действия: чек по платежу, выгрузка всех чеков, автоподтверждение pending-платежа и возврат с причиной из чека.",
-        target="Demo Payments API",
+        target="mock_api",
         actions=(
             CustomAction(
                 name="payment_with_receipt",
@@ -249,8 +249,8 @@ PACKS: tuple[ActionPack, ...] = (
                 input_schema={"type": "object", "properties": {}, "additionalProperties": False},
                 plan={
                     "steps": [
-                        {"id": "payments", "tool": "yk_get_payments_list", "arguments": {}},
-                        {"id": "refunds", "tool": "yk_get_refunds_list", "on_error": "continue", "arguments": {}},
+                        {"id": "payments", "tool": "yk_get_payments", "arguments": {}},
+                        {"id": "refunds", "tool": "yk_get_refunds", "on_error": "continue", "arguments": {}},
                     ],
                     "on_error": "continue",
                     "return": ["payments", "refunds"],
@@ -289,7 +289,7 @@ PACKS: tuple[ActionPack, ...] = (
                 [
                     {"id": "payment", "tool": "yk_get_payment", "arguments": {"id": {"$input": "payment_id"}}},
                     {"id": "receipts", "tool": "yk_get_receipts", "arguments": {"payment_id": {"$input": "payment_id"}}},
-                    {"id": "refunds", "tool": "yk_get_refunds_list", "arguments": {"payment_id": {"$input": "payment_id"}}},
+                    {"id": "refunds", "tool": "yk_get_refunds", "arguments": {"payment_id": {"$input": "payment_id"}}},
                 ],
             ),
             _hackathon_action(
@@ -306,7 +306,7 @@ PACKS: tuple[ActionPack, ...] = (
                 "Найти ожидающий платёж через MCP и подтвердить его на найденную сумму через REST API v3.",
                 {},
                 [
-                    {"id": "waiting", "tool": "yk_get_payments_list", "arguments": {
+                    {"id": "waiting", "tool": "yk_get_payments", "arguments": {
                         "status": "waiting_for_capture", "limit": 1,
                     }},
                     {"id": "capture", "tool": "post_payments_payment_id_capture",
@@ -334,7 +334,7 @@ def _resolve_pack(pack: ActionPack, registry: ToolRegistry) -> tuple[list[Custom
             step = dict(raw_step)
             name = step["tool"]
             if name.startswith("yk_"):
-                upstream_name = registry.upstream_tool_name(name.removeprefix("yk_"))
+                upstream_name = registry.upstream_tool_name(name)
                 if upstream_name is None:
                     missing.add(name)
                 else:

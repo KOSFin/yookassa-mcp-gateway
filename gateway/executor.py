@@ -532,6 +532,7 @@ async def _dry_run_inner(
     counters: dict[str, int],
     budget: list[int],
     before_call: Callable[[Tool, dict[str, JsonValue]], None] | None = None,
+    offline: bool = False,
     action_inputs: dict[str, JsonValue] | None = None,
     prefix: str = "",
     _depth: int = 0,
@@ -576,6 +577,7 @@ async def _dry_run_inner(
                 counters=counters,
                 budget=budget,
                 before_call=before_call,
+                offline=offline,
                 action_inputs=arguments,
                 prefix=f"{step_id_label}.",
                 _depth=_depth + 1,
@@ -598,6 +600,17 @@ async def _dry_run_inner(
                     }
                 )
                 return _simulate_mutation_response(step_id_label, arguments)
+            if offline:
+                step_trace.append({
+                    "step_id": step_id_label,
+                    "tool": step.tool,
+                    "action": "skipped_offline_read",
+                    "method": tool.method,
+                    "path": _format_resolved_path(tool.path, arguments),
+                    "depends_on": step_deps,
+                })
+                counters["skipped"] += 1
+                return None
             budget[0] += 1
             if budget[0] > MAX_TOTAL_CALLS:
                 raise ValueError(f"Plan exceeded maximum call budget ({MAX_TOTAL_CALLS})")
@@ -747,6 +760,7 @@ async def dry_run_plan(
     plan: Plan,
     registry: ToolRegistry,
     *,
+    offline: bool = False,
     policy: ApprovalPolicy | None = None,
     before_call: Callable[[Tool, dict[str, JsonValue]], None] | None = None,
 ) -> tuple[dict[str, JsonValue], int]:
@@ -768,6 +782,7 @@ async def dry_run_plan(
         counters=counters,
         budget=budget,
         before_call=before_call,
+        offline=offline,
     )
 
     risky_count = sum(1 for m in planned_mutations if m["risk_reasons"])

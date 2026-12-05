@@ -19,14 +19,15 @@ from pydantic import JsonValue, ValidationError
 from pydantic_monty import AsyncMonty
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from gateway.accounts import AccountRegistry, normalize_account_id
 from gateway.actions import DEFAULT_ACCOUNT_ID, ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
+from gateway.demo import SCENARIOS, build_demo_plan
 from gateway.executor import Plan, dry_run_plan, execute_plan_with_stats
-from gateway.metrics import GatewayMetrics
+from gateway.metrics import GatewayMetrics, estimate_tokens
 from gateway.packs import install_pack, list_packs
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
@@ -45,6 +46,14 @@ from gateway.webhooks import WebhookEngine
 LOGGER = logging.getLogger(__name__)
 SKILL_PATH = Path(__file__).resolve().parents[1] / "skills" / "yookassa-mcp-gateway" / "SKILL.md"
 UI_PATH = Path(__file__).resolve().parent / "ui" / "index.html"
+ASSET_MEDIA_TYPES = {
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".svg": "image/svg+xml; charset=utf-8",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
 
 
 def _read_skill_markdown() -> str:
@@ -183,10 +192,10 @@ def create_gateway(
     cached_gateway_tools: list[dict[str, JsonValue]] | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
 
-    def _has_admin_access(request: Request) -> bool:
+    def _has_admin_access(request: Request, *, allow_unconfigured: bool = True) -> bool:
         if cfg.admin_api_key:
             return verify_admin_request(request, cfg.admin_api_key)
-        if not (cfg.demo_mode or agents.strict_auth):
+        if allow_unconfigured and not (cfg.demo_mode or agents.strict_auth):
             return True
         try:
             ctx = agents.resolve_headers(dict(request.headers))
@@ -197,8 +206,8 @@ def create_gateway(
             and ctx.policy == agents.get_role("admin")
         )
 
-    def _require_admin(request: Request) -> JSONResponse | None:
-        if not _has_admin_access(request):
+    def _require_admin(request: Request, *, allow_unconfigured: bool = True) -> JSONResponse | None:
+        if not _has_admin_access(request, allow_unconfigured=allow_unconfigured):
             return JSONResponse(
                 {"error": "Требуется ключ администратора (X-Admin-Key)", "admin_auth_required": True},
                 status_code=401,
@@ -396,6 +405,7 @@ def create_gateway(
         headers: dict[str, str] | None = None,
         agent_override: AgentContext | None = None,
         public_preview: bool = False,
+        offline: bool = False,
     ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
         gw_schema = await _gateway_tools_schema()
@@ -427,7 +437,7 @@ def create_gateway(
         if dry_run:
             try:
                 report, read_calls = await dry_run_plan(
-                    plan, acc_reg, policy=policy,
+                    plan, acc_reg, policy=policy, offline=offline,
                     before_call=None if public_preview else lambda tool, args: check_amount_scope(tool, args, ctx.policy),
                 )
                 metrics.record_execute(
@@ -662,6 +672,32 @@ def create_gateway(
     async def index(_: Request) -> HTMLResponse:
         return HTMLResponse(UI_PATH.read_text(encoding="utf-8"))
 
+    @mcp.custom_route("/assets/{asset_path:path}", methods=["GET"])
+    async def assets(request: Request) -> Response:
+        asset_path = request.path_params["asset_path"]
+        parts = asset_path.split("/")
+        if any(not part or part.startswith(".") or "\\" in part or "\x00" in part for part in parts):
+            return Response(status_code=404)
+        ui_dir = UI_PATH.parent.resolve()
+        try:
+            target = (ui_dir / asset_path).resolve()
+            if not target.is_relative_to(ui_dir):
+                return Response(status_code=404)
+            if any(part.startswith(".") for part in target.relative_to(ui_dir).parts):
+                return Response(status_code=404)
+            media_type = ASSET_MEDIA_TYPES.get(Path(asset_path).suffix)
+            if not media_type or target.suffix != Path(asset_path).suffix or not target.is_file():
+                return Response(status_code=404)
+        except (OSError, RuntimeError, ValueError):
+            return Response(status_code=404)
+        headers = {
+            "Cache-Control": "public, max-age=60",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if target.suffix == ".svg":
+            headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        return FileResponse(target, media_type=media_type, headers=headers)
+
     @mcp.custom_route("/ui", methods=["GET"])
     async def ui(_: Request) -> RedirectResponse:
         return RedirectResponse(url="/", status_code=307)
@@ -726,6 +762,112 @@ def create_gateway(
             return JSONResponse(res)
         except (ValidationError, ValueError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
+
+    @mcp.custom_route("/api/demo/run", methods=["POST"])
+    async def run_demo(request: Request) -> JSONResponse:
+        if not cfg.demo_mode:
+            if (denied := _require_admin(request, allow_unconfigured=False)) is not None:
+                return denied
+        try:
+            body = await request.json()
+            scenario = body.get("scenario") if isinstance(body, dict) else None
+            if not isinstance(scenario, str) or scenario not in SCENARIOS:
+                raise ValueError("Неизвестный сценарий")
+            raw_account = request.headers.get("x-account-id", "").strip()
+            account_id = normalize_account_id(raw_account) if raw_account else DEFAULT_ACCOUNT_ID
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc), "available_scenarios": list(SCENARIOS)}, status_code=400)
+
+        authorization = request.headers.get("authorization", "").strip()
+        if cfg.demo_mode and authorization.lower().startswith("bearer "):
+            try:
+                agent = agents.resolve_headers(dict(request.headers))
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=401)
+            if raw_account and account_id != agent.account_id:
+                return JSONResponse({"error": "Ключ агента привязан к другому аккаунту"}, status_code=403)
+            account_id = agent.account_id
+
+        started = time.perf_counter()
+        target = _account_registry(account_id)
+        ctx = AgentContext(name="demo", role="analyst" if cfg.demo_mode else "admin", account_id=account_id)
+        title, description = SCENARIOS[scenario]
+        mode = "search" if scenario == "catalog_search" else "dry_run"
+        steps = []
+        raw: dict[str, Any] = {}
+        amount_minor = 0
+        requires_approval = False
+        risk_flags = []
+        ok = True
+        try:
+            if mode == "search":
+                result = await _run_search(query="payment|refund|receipt", compact=True, agent_override=ctx)
+                payload_bytes, _ = estimate_tokens(result)
+                raw = {
+                    **result,
+                    "payload_bytes": payload_bytes,
+                    "source_counts": {
+                        label: sum(tool["source"] == source for tool in result["result"])
+                        for label, source in (("official_mcp", "upstream_mcp"), ("openapi", "openapi"))
+                    },
+                }
+            else:
+                plan = build_demo_plan(scenario, target)
+                raw["plan"] = plan
+                report = await _run_execute(
+                    Plan.model_validate(plan), dry_run=True, agent_override=ctx,
+                    public_preview=True, offline=True,
+                )
+                raw.update(report)
+                impact = report["summary"]
+                amount_minor = impact["total_amount_minor"]
+                requires_approval = impact["would_require_approval"]
+                risk_flags = list(dict.fromkeys(
+                    reason for mutation in report["planned_mutations"] for reason in mutation["risk_reasons"]
+                ))
+                steps = [{
+                    "id": step["step_id"],
+                    "tool": step["tool"],
+                    "source": target.get(step["tool"]).source,
+                    "status": step["action"],
+                    "detail": (
+                        "Чтение пропущено в автономном предпросмотре."
+                        if step["action"] == "skipped_offline_read" else step.get("error") or step.get("path", "")
+                    ),
+                } for step in report["step_trace"]]
+                raw.update(
+                    total_amount_minor=amount_minor, would_require_approval=requires_approval,
+                    risk_flags=risk_flags, steps=steps,
+                )
+        except ValueError as exc:
+            raw["error"] = str(exc)
+            ok = False
+
+        snapshot = metrics.snapshot(registry, await _gateway_tools_schema(), account_id=account_id)
+        comparison = snapshot["comparison"]
+        if mode == "search":
+            raw["tokens_saved_round"] = comparison["per_round_saved_tokens"]
+        return JSONResponse({
+            "scenario": scenario,
+            "title": title,
+            "description": description,
+            "mode": mode,
+            "ok": ok,
+            "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            "summary": {
+                "steps_count": len(steps),
+                "amount_minor": amount_minor,
+                "amount_rub": amount_minor / 100,
+                "requires_approval": requires_approval,
+                "risk_flags": risk_flags,
+                "naive_tokens": comparison["naive_tokens"],
+                "gateway_tokens": comparison["gateway_tokens"],
+                "round_saved_tokens": comparison["per_round_saved_tokens"],
+                "session_net_saved_tokens": snapshot["totals"]["net_tokens_saved"],
+            },
+            "steps": steps,
+            "raw": raw,
+        })
 
     @mcp.custom_route("/api/actions", methods=["POST"])
     async def api_save_action(request: Request) -> JSONResponse:

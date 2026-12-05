@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reproducible token-overhead benchmark for YooGate MCP vs naive MCP tool catalogs.
 
-Uses only the Python standard library and PyYAML (no external API calls, no FastMCP required).
+Uses only the Python standard library and PyYAML. Network access is opt-in.
 Token counting mirrors the deterministic BPE heuristic in `gateway/metrics.py`
 (explicitly an analytical heuristic, not `tiktoken`).
 
@@ -19,7 +19,9 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.error import URLError
+from urllib.parse import unquote, urlsplit
+from urllib.request import urlopen
 
 import yaml
 
@@ -370,6 +372,7 @@ _RECEIPT_SCHEMA: dict[str, Any] = {
     "required": ["items"],
 }
 
+# The live /hackathon catalog uses get_payments/get_refunds despite the *_list names in the docs.
 OFFICIAL_YOOKASSA_MCP_TOOLS: list[dict[str, Any]] = [
     {
         "name": "create_payment",
@@ -416,7 +419,7 @@ OFFICIAL_YOOKASSA_MCP_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "get_payments_list",
+        "name": "get_payments",
         "description": "Получить список платежей магазина с фильтрацией по статусу, периоду создания/подтверждения, способу оплаты и курсорной пагинацией.",
         "inputSchema": {
             "type": "object",
@@ -530,7 +533,7 @@ OFFICIAL_YOOKASSA_MCP_TOOLS: list[dict[str, Any]] = [
         },
     },
     {
-        "name": "get_refunds_list",
+        "name": "get_refunds",
         "description": "Получить список возвратов с фильтрацией по payment_id, статусу и дате создания.",
         "inputSchema": {
             "type": "object",
@@ -695,7 +698,7 @@ def _build_sample_search_response(openapi_tools: list[dict[str, Any]], official_
         }
         for t in [*official_tools, *openapi_tools]
     ]
-    selected_schemas = [t for t in official_tools if t["name"] in {"create_payment", "get_payments_list"}]
+    selected_schemas = [t for t in official_tools if t["name"] in {"create_payment", "get_payments"}]
     return {"catalog_listing": compact_list, "fetched_schemas": selected_schemas}
 
 
@@ -901,6 +904,25 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def live_comparison(url: str, report: dict[str, Any]) -> dict[str, Any]:
+    address = urlsplit(url)
+    if address.scheme not in {"http", "https"} or not address.hostname or address.username is not None:
+        raise ValueError("--live-url must be an HTTP(S) gateway base URL without credentials")
+    if address.query or address.fragment:
+        raise ValueError("--live-url must be a base URL without a query or fragment")
+    with urlopen(f"{url.rstrip('/')}/api/dashboard", timeout=5) as response:
+        comparison = json.load(response)["metrics"]["comparison"]
+    local = report["catalogs"]
+    return {
+        "local_naive_tokens": local["combined_naive"]["tokens"],
+        "live_naive_tokens": comparison["naive_tokens"],
+        "local_gateway_tokens": local["yoogate_mcp"]["tokens"],
+        "live_gateway_tokens": comparison["gateway_tokens"],
+        "live_catalog_tools": comparison["catalog_tools_count"],
+        "live_saved_tokens_per_round": comparison["per_round_saved_tokens"],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     repo_root = Path(__file__).resolve().parents[1]
     parser = argparse.ArgumentParser(description="Benchmark MCP tools/list token overhead for YooGate MCP.")
@@ -922,6 +944,7 @@ def main(argv: list[str] | None = None) -> int:
         dest="as_json",
         help="Output machine-readable JSON instead of Markdown",
     )
+    parser.add_argument("--live-url", help="Compare against /api/dashboard at this gateway base URL")
     args = parser.parse_args(argv)
 
     if not args.spec.exists():
@@ -929,10 +952,23 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     report = run_benchmark(args.spec, session_rounds=max(1, args.rounds))
+    if args.live_url:
+        try:
+            report["live_comparison"] = live_comparison(args.live_url, report)
+        except (URLError, OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"Error reading live dashboard: {exc}", file=sys.stderr)
+            return 1
     if args.as_json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print(render_markdown(report))
+        if args.live_url:
+            live = report["live_comparison"]
+            print("\n#### 4. Сравнение с /api/dashboard\n")
+            print("| Оценка | Локально | На шлюзе |")
+            print("| --- | ---: | ---: |")
+            print(f"| Наивный каталог | {live['local_naive_tokens']} | {live['live_naive_tokens']} |")
+            print(f"| MCP-инструменты шлюза | {live['local_gateway_tokens']} | {live['live_gateway_tokens']} |")
     return 0
 
 
