@@ -331,14 +331,14 @@ def substitute(
     }
 
 
-async def execute_plan(
+async def execute_plan_with_stats(
     plan: Plan,
     registry: ToolRegistry,
     *,
     action_inputs: dict[str, JsonValue] | None = None,
     _depth: int = 0,
     _call_budget: list[int] | None = None,
-) -> dict[str, JsonValue]:
+) -> tuple[dict[str, JsonValue], int]:
     if _depth > MAX_ACTION_DEPTH:
         raise ValueError(f"Custom action nesting exceeded maximum depth ({MAX_ACTION_DEPTH})")
 
@@ -408,4 +408,22 @@ async def execute_plan(
                 else:
                     raise ValueError(f"Step {step.id} ({step.tool}): {exc}") from None
 
-    return {step_id: results[step_id] for step_id in plan.return_steps}
+    return {step_id: results[step_id] for step_id in plan.return_steps}, budget[0]
+
+
+async def execute_plan(
+    plan: Plan,
+    registry: ToolRegistry,
+    *,
+    action_inputs: dict[str, JsonValue] | None = None,
+    _depth: int = 0,
+    _call_budget: list[int] | None = None,
+) -> dict[str, JsonValue]:
+    result, _ = await execute_plan_with_stats(
+        plan,
+        registry,
+        action_inputs=action_inputs,
+        _depth=_depth,
+        _call_budget=_call_budget,
+    )
+    return result

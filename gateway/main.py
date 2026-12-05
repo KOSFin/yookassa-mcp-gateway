@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import logging
+import time
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -20,7 +21,8 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from gateway.actions import ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
-from gateway.executor import Plan, execute_plan
+from gateway.executor import Plan, execute_plan_with_stats
+from gateway.metrics import GatewayMetrics, estimate_tokens
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
 from gateway.upstream import UpstreamMCPBridge
@@ -120,7 +122,91 @@ def create_gateway(
         amount_threshold=cfg.approval_amount_threshold,
     )
     approvals = ApprovalStore()
+    metrics = GatewayMetrics()
+    cached_gateway_tools: list[dict[str, JsonValue]] | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
+
+    async def _gateway_tools_schema() -> list[dict[str, JsonValue]]:
+        nonlocal cached_gateway_tools
+        if cached_gateway_tools is None:
+            tools = await mcp.list_tools()
+            cached_gateway_tools = [
+                {
+                    "name": tool.name,
+                    "description": tool.description or "",
+                    "inputSchema": tool.parameters,
+                }
+                for tool in tools
+            ]
+        return cached_gateway_tools
+
+    async def _run_search(
+        *,
+        query: str | None = None,
+        names: list[str] | None = None,
+        tag: str | None = None,
+        method: str | None = None,
+        include_schemas: bool = False,
+        code: str | None = None,
+    ) -> dict[str, JsonValue]:
+        t0 = time.perf_counter()
+        gw_schema = await _gateway_tools_schema()
+        mode = "code" if code is not None else "filter"
+        if code is not None:
+            preview = code.strip()
+        else:
+            parts = [
+                f"{k}={v}"
+                for k, v in (
+                    ("query", query),
+                    ("names", names),
+                    ("tag", tag),
+                    ("method", method),
+                    ("schemas", include_schemas if include_schemas else None),
+                )
+                if v is not None
+            ]
+            preview = ", ".join(parts) or "all"
+        try:
+            if code is not None:
+                if any(v is not None for v in (query, names, tag, method)) or include_schemas:
+                    raise ValueError(
+                        "Pass either 'code' or structured filter parameters (query/names/tag/method/include_schemas), not both."
+                    )
+                res = {"result": await search_catalog(code, registry, monty)}
+            else:
+                res = {
+                    "result": filter_catalog(
+                        registry,
+                        query=query,
+                        names=names,
+                        tag=tag,
+                        method=method,
+                        include_schemas=include_schemas,
+                    )
+                }
+            metrics.record_search(
+                mode,
+                preview,
+                res,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="ok",
+                registry=registry,
+                gateway_tools_schema=gw_schema,
+            )
+            return res
+        except ValueError as exc:
+            metrics.record_search(
+                mode,
+                preview,
+                None,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="error",
+                registry=registry,
+                gateway_tools_schema=gw_schema,
+                error=str(exc),
+            )
+            raise
 
     @mcp.tool
     async def search(
@@ -141,26 +227,20 @@ def create_gateway(
            Use Code Mode when a schema is larger than 16 KiB or you need custom field projection.
         """
         try:
-            if code is not None:
-                if any(v is not None for v in (query, names, tag, method)) or include_schemas:
-                    raise ValueError(
-                        "Pass either 'code' or structured filter parameters (query/names/tag/method/include_schemas), not both."
-                    )
-                return {"result": await search_catalog(code, registry, monty)}
-            return {
-                "result": filter_catalog(
-                    registry,
-                    query=query,
-                    names=names,
-                    tag=tag,
-                    method=method,
-                    include_schemas=include_schemas,
-                )
-            }
+            return await _run_search(
+                query=query,
+                names=names,
+                tag=tag,
+                method=method,
+                include_schemas=include_schemas,
+                code=code,
+            )
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
     async def _run_execute(plan: Plan, approval_id: str | None = None) -> dict[str, JsonValue]:
+        t0 = time.perf_counter()
+        gw_schema = await _gateway_tools_schema()
         plan_dict = plan.model_dump(by_alias=True)
         approved_item = None
         if policy.enabled:
@@ -170,17 +250,49 @@ def create_gateway(
                 findings = policy.inspect_plan(plan, registry)
                 if findings:
                     pending = approvals.create(plan_dict, findings)
-                    return {
+                    res = {
                         "status": "approval_required",
                         "approval_id": pending.id,
                         "message": "Операция требует подтверждения человеком в панели /ui или через POST /approvals/{id}/approve.",
                         "risky_steps": pending.risky_steps,
                     }
-        result = await execute_plan(plan, registry)
-        if approved_item is not None:
-            approved_item.status = "executed"
-            approved_item.result = result
-        return result
+                    metrics.record_execute(
+                        plan_dict,
+                        res,
+                        rest_calls=0,
+                        duration_ms=(time.perf_counter() - t0) * 1000,
+                        status="approval_required",
+                        registry=registry,
+                        gateway_tools_schema=gw_schema,
+                    )
+                    return res
+        try:
+            result, call_count = await execute_plan_with_stats(plan, registry)
+            if approved_item is not None:
+                approved_item.status = "executed"
+                approved_item.result = result
+            metrics.record_execute(
+                plan_dict,
+                result,
+                rest_calls=call_count,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="ok",
+                registry=registry,
+                gateway_tools_schema=gw_schema,
+            )
+            return result
+        except ValueError as exc:
+            metrics.record_execute(
+                plan_dict,
+                None,
+                rest_calls=0,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="error",
+                registry=registry,
+                gateway_tools_schema=gw_schema,
+                error=str(exc),
+            )
+            raise
 
     @mcp.tool
     async def execute(plan: Plan, approval_id: str | None = None) -> dict[str, JsonValue]:
@@ -201,6 +313,50 @@ def create_gateway(
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
+    async def _run_save_action(
+        name: str,
+        description: str,
+        input_schema: dict[str, JsonValue],
+        plan: dict[str, JsonValue],
+        tags: list[str] | None = None,
+    ) -> dict[str, JsonValue]:
+        t0 = time.perf_counter()
+        try:
+            clean_tags = tuple(dict.fromkeys([*(tags or []), "Custom"]))
+            action = CustomAction(
+                name=name,
+                description=description,
+                tags=clean_tags,
+                input_schema=dict(input_schema),
+                plan=dict(plan),
+            )
+            tool = registry.register_action(action)
+            if store is not None:
+                store.save(action)
+            res: dict[str, JsonValue] = {
+                "saved": True,
+                "name": tool.name,
+                "source": tool.source,
+                "tags": list(tool.tags),
+                "required_args": list(tool.input_schema.get("required", [])),
+            }
+            metrics.record_save_action(
+                action.name,
+                res,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="ok",
+            )
+            return res
+        except ValueError as exc:
+            metrics.record_save_action(
+                name,
+                None,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="error",
+                error=str(exc),
+            )
+            raise
+
     @mcp.tool
     async def save_action(
         name: str,
@@ -215,24 +371,7 @@ def create_gateway(
         to inject parameters defined in `input_schema.properties`.
         """
         try:
-            clean_tags = tuple(dict.fromkeys([*(tags or []), "Custom"]))
-            action = CustomAction(
-                name=name,
-                description=description,
-                tags=clean_tags,
-                input_schema=dict(input_schema),
-                plan=dict(plan),
-            )
-            tool = registry.register_action(action)
-            if store is not None:
-                store.save(action)
-            return {
-                "saved": True,
-                "name": tool.name,
-                "source": tool.source,
-                "tags": list(tool.tags),
-                "required_args": list(tool.input_schema.get("required", [])),
-            }
+            return await _run_save_action(name, description, input_schema, plan, tags=tags)
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
@@ -318,10 +457,21 @@ def create_gateway(
         if not run_now:
             return JSONResponse({"approval": item.to_dict(), "result": None})
         try:
+            t0 = time.perf_counter()
+            gw_schema = await _gateway_tools_schema()
             plan_obj = Plan.model_validate(item.plan)
-            result = await execute_plan(plan_obj, registry)
+            result, call_count = await execute_plan_with_stats(plan_obj, registry)
             item.status = "executed"
             item.result = result
+            metrics.record_execute(
+                item.plan,
+                result,
+                rest_calls=call_count,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="ok",
+                registry=registry,
+                gateway_tools_schema=gw_schema,
+            )
             return JSONResponse({"approval": item.to_dict(), "result": result})
         except ValueError as exc:
             item.error = str(exc)
@@ -337,10 +487,65 @@ def create_gateway(
             return JSONResponse({"error": str(exc)}, status_code=status)
         return JSONResponse({"approval": item.to_dict()})
 
+    @mcp.custom_route("/metrics", methods=["GET"])
+    async def get_metrics(_: Request) -> JSONResponse:
+        gw_schema = await _gateway_tools_schema()
+        return JSONResponse(metrics.snapshot(registry, gw_schema))
+
+    @mcp.custom_route("/mapping", methods=["GET"])
+    async def get_mapping(_: Request) -> JSONResponse:
+        actions_by_name = {a.name: a for a in registry.list_actions()}
+        added_set = set(manager.last_diff.get("added", []))
+        items: list[dict[str, JsonValue]] = []
+        for tool in registry.list():
+            schema_bytes, schema_tokens = estimate_tokens(tool.input_schema)
+            entry: dict[str, JsonValue] = {
+                "source": tool.source,
+                "name": tool.name,
+                "method": tool.method,
+                "path": tool.path,
+                "operation_id_explicit": tool.operation_id_explicit,
+                "tags": list(tool.tags),
+                "description": tool.description,
+                "required_args": list(tool.input_schema.get("required", [])),
+                "has_body": tool.has_body,
+                "parameters": [
+                    {
+                        "argument": p.argument,
+                        "name": p.name,
+                        "location": p.location,
+                        "style": p.style,
+                        "required": p.required,
+                        "auto_idempotence": p.auto_idempotence,
+                    }
+                    for p in tool.parameters
+                ],
+                "schema_bytes": schema_bytes,
+                "schema_tokens": schema_tokens,
+                "input_schema": tool.input_schema,
+                "response_schema": tool.response_schema,
+                "is_new": tool.name in added_set,
+            }
+            if tool.name in actions_by_name:
+                entry["plan"] = actions_by_name[tool.name].plan
+            items.append(entry)
+        return JSONResponse(
+            {
+                "items": items,
+                "count": len(items),
+                "spec_hash": manager.spec_hash,
+                "source_uri": manager.source,
+                "last_diff": manager.last_diff,
+            }
+        )
+
     @mcp.custom_route("/reload", methods=["POST"])
     async def reload(_: Request) -> JSONResponse:
+        t0 = time.perf_counter()
         try:
-            return JSONResponse(await manager.reload(force=True, include_upstream=True))
+            report = await manager.reload(force=True, include_upstream=True)
+            metrics.record_reload(report, duration_ms=(time.perf_counter() - t0) * 1000, status="ok")
+            return JSONResponse(report)
         except (
             ValueError,
             KeyError,
@@ -351,8 +556,9 @@ def create_gateway(
             yaml.YAMLError,
             SchemaError,
             RecursionError,
-        ):
+        ) as exc:
             LOGGER.exception("Catalog reload failed")
+            metrics.record_reload({}, duration_ms=(time.perf_counter() - t0) * 1000, status="error", error=str(exc))
             return JSONResponse({"error": "Reload failed. See gateway logs."}, status_code=422)
 
     return mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True, json_response=True)

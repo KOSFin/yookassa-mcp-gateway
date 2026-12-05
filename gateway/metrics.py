@@ -1,0 +1,259 @@
+"""Token-savings telemetry and request event log for the MCP gateway."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import deque
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+if TYPE_CHECKING:
+    from gateway.registry import ToolRegistry
+
+_TOKEN_CHUNK = re.compile(r"[A-Za-zА-Яа-яёЁ0-9_]+|[^\s\w]")
+
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def estimate_tokens(data: Any) -> tuple[int, int]:
+    """Return (utf8_bytes, estimated_tokens) for a JSON-serializable payload."""
+    try:
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError):
+        text = str(data)
+    utf8_bytes = len(text.encode("utf-8"))
+    tokens = sum(max(1, (len(tok) + 3) // 4) for tok in _TOKEN_CHUNK.findall(text))
+    return utf8_bytes, tokens
+
+
+def _preview(data: Any, limit: int = 160) -> str:
+    try:
+        text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    except (TypeError, ValueError):
+        text = str(data)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+class GatewayMetrics:
+    """Tracks MCP calls, REST calls, LLM roundtrips saved, and token savings."""
+
+    def __init__(self, max_events: int = 100) -> None:
+        self._events: deque[dict[str, Any]] = deque(maxlen=max_events)
+        self.search_filter_calls: int = 0
+        self.search_code_calls: int = 0
+        self.execute_calls: int = 0
+        self.save_action_calls: int = 0
+        self.reload_calls: int = 0
+        self.total_rest_calls: int = 0
+        self.llm_roundtrips_saved: int = 0
+        self.actual_search_tokens_spent: int = 0
+        self.schema_overhead_saved_tokens: int = 0
+        self.roundtrip_overhead_saved_tokens: int = 0
+
+    def catalog_comparison(
+        self,
+        registry: ToolRegistry,
+        gateway_tools_schema: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        catalog_tools = registry.list()
+        naive_payload = [
+            {
+                "name": tool.name,
+                "description": tool.description,
+                "inputSchema": tool.input_schema,
+            }
+            for tool in catalog_tools
+        ]
+        naive_bytes, naive_tokens = estimate_tokens(naive_payload)
+        gw_bytes, gw_tokens = estimate_tokens(gateway_tools_schema)
+        per_round_saved = max(0, naive_tokens - gw_tokens)
+        per_round_pct = round((per_round_saved / naive_tokens) * 100, 1) if naive_tokens > 0 else 0.0
+        return {
+            "catalog_tools_count": len(catalog_tools),
+            "gateway_tools_count": len(gateway_tools_schema),
+            "naive_bytes": naive_bytes,
+            "naive_tokens": naive_tokens,
+            "gateway_bytes": gw_bytes,
+            "gateway_tokens": gw_tokens,
+            "per_round_saved_tokens": per_round_saved,
+            "per_round_saved_pct": per_round_pct,
+        }
+
+    def record_search(
+        self,
+        mode: str,
+        query_preview: str,
+        returned_data: Any,
+        *,
+        duration_ms: float,
+        status: str,
+        registry: ToolRegistry,
+        gateway_tools_schema: list[dict[str, Any]],
+        error: str | None = None,
+    ) -> None:
+        if mode == "code":
+            self.search_code_calls += 1
+        else:
+            self.search_filter_calls += 1
+
+        comp = self.catalog_comparison(registry, gateway_tools_schema)
+        ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
+        self.actual_search_tokens_spent += ret_tokens
+        self.schema_overhead_saved_tokens += comp["per_round_saved_tokens"]
+
+        self._events.appendleft(
+            {
+                "id": f"evt_{uuid4().hex[:10]}",
+                "timestamp": _utc_now_iso(),
+                "kind": f"search:{mode}",
+                "summary": query_preview[:160],
+                "status": status,
+                "rest_calls": 0,
+                "roundtrips_saved": 0,
+                "duration_ms": round(duration_ms, 2),
+                "returned_bytes": ret_bytes,
+                "returned_tokens": ret_tokens,
+                "saved_tokens": max(0, comp["per_round_saved_tokens"] - ret_tokens),
+                "error": error,
+                "response_preview": _preview(returned_data if error is None else error),
+            }
+        )
+
+    def record_execute(
+        self,
+        plan_dict: dict[str, Any],
+        returned_data: Any,
+        *,
+        rest_calls: int,
+        duration_ms: float,
+        status: str,
+        registry: ToolRegistry,
+        gateway_tools_schema: list[dict[str, Any]],
+        error: str | None = None,
+    ) -> None:
+        self.execute_calls += 1
+        self.total_rest_calls += rest_calls
+        comp = self.catalog_comparison(registry, gateway_tools_schema)
+        roundtrips_saved = max(0, rest_calls - 1) if status == "ok" else 0
+        self.llm_roundtrips_saved += roundtrips_saved
+        self.schema_overhead_saved_tokens += comp["per_round_saved_tokens"]
+        rt_saved_tokens = roundtrips_saved * comp["naive_tokens"]
+        self.roundtrip_overhead_saved_tokens += rt_saved_tokens
+
+        ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
+        tools_seq = [s.get("tool", "?") for s in plan_dict.get("steps", []) if isinstance(s, dict)]
+        summary = " -> ".join(tools_seq)
+
+        self._events.appendleft(
+            {
+                "id": f"evt_{uuid4().hex[:10]}",
+                "timestamp": _utc_now_iso(),
+                "kind": "execute",
+                "summary": summary[:160],
+                "status": status,
+                "rest_calls": rest_calls,
+                "roundtrips_saved": roundtrips_saved,
+                "duration_ms": round(duration_ms, 2),
+                "returned_bytes": ret_bytes,
+                "returned_tokens": ret_tokens,
+                "saved_tokens": comp["per_round_saved_tokens"] + rt_saved_tokens,
+                "error": error,
+                "response_preview": _preview(returned_data if error is None else error),
+            }
+        )
+
+    def record_save_action(
+        self,
+        action_name: str,
+        returned_data: Any,
+        *,
+        duration_ms: float,
+        status: str,
+        error: str | None = None,
+    ) -> None:
+        self.save_action_calls += 1
+        ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
+        self._events.appendleft(
+            {
+                "id": f"evt_{uuid4().hex[:10]}",
+                "timestamp": _utc_now_iso(),
+                "kind": "save_action",
+                "summary": action_name,
+                "status": status,
+                "rest_calls": 0,
+                "roundtrips_saved": 0,
+                "duration_ms": round(duration_ms, 2),
+                "returned_bytes": ret_bytes,
+                "returned_tokens": ret_tokens,
+                "saved_tokens": 0,
+                "error": error,
+                "response_preview": _preview(returned_data if error is None else error),
+            }
+        )
+
+    def record_reload(self, report: dict[str, Any], *, duration_ms: float, status: str, error: str | None = None) -> None:
+        self.reload_calls += 1
+        ret_bytes, ret_tokens = estimate_tokens(report if error is None else {"error": error})
+        self._events.appendleft(
+            {
+                "id": f"evt_{uuid4().hex[:10]}",
+                "timestamp": _utc_now_iso(),
+                "kind": "reload",
+                "summary": f"tools={report.get('tools', '?')} added={len(report.get('added', []))}",
+                "status": status,
+                "rest_calls": 0,
+                "roundtrips_saved": 0,
+                "duration_ms": round(duration_ms, 2),
+                "returned_bytes": ret_bytes,
+                "returned_tokens": ret_tokens,
+                "saved_tokens": 0,
+                "error": error,
+                "response_preview": _preview(report if error is None else error),
+            }
+        )
+
+    def snapshot(
+        self,
+        registry: ToolRegistry,
+        gateway_tools_schema: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        comp = self.catalog_comparison(registry, gateway_tools_schema)
+        net_saved = max(
+            0,
+            self.schema_overhead_saved_tokens
+            + self.roundtrip_overhead_saved_tokens
+            - self.actual_search_tokens_spent,
+        )
+        total_mcp_calls = (
+            self.search_filter_calls
+            + self.search_code_calls
+            + self.execute_calls
+            + self.save_action_calls
+        )
+        return {
+            "comparison": comp,
+            "totals": {
+                "total_mcp_calls": total_mcp_calls,
+                "search_filter_calls": self.search_filter_calls,
+                "search_code_calls": self.search_code_calls,
+                "execute_calls": self.execute_calls,
+                "save_action_calls": self.save_action_calls,
+                "reload_calls": self.reload_calls,
+                "total_rest_calls": self.total_rest_calls,
+                "llm_roundtrips_saved": self.llm_roundtrips_saved,
+                "schema_overhead_saved_tokens": self.schema_overhead_saved_tokens,
+                "roundtrip_overhead_saved_tokens": self.roundtrip_overhead_saved_tokens,
+                "actual_search_tokens_spent": self.actual_search_tokens_spent,
+                "net_tokens_saved": net_saved,
+            },
+            "formula_note": (
+                "Оценка токенов считается детерминированно по компактному JSON (BPE-аппроксимация ~4 байта/слово на токен). "
+                "Чистая экономия = (экономия на отказе от полного tools/list в каждом раунде) "
+                "+ (сэкономленные раунды LLM × размер полного каталога) − (фактически потраченные токены на ответы search)."
+            ),
+            "events": list(self._events),
+        }
