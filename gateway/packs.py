@@ -247,8 +247,7 @@ def list_packs(registry: ToolRegistry, account_id: str | None = None) -> list[di
     available = {t.name for t in registry.list()}
     installed_custom = {
         a.name
-        for a in registry.list_actions()
-        if account_id is None or a.account_id == account_id
+        for a in registry.list_actions(account_id=account_id)
     }
     out: list[dict[str, Any]] = []
     for pack in PACKS:

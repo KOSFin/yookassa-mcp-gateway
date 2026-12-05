@@ -784,3 +784,127 @@ def test_dynamic_openapi_overlay_and_full_admin_reset():
                     assert len((await http2.get(gw_url2 + "/roles")).raise_for_status().json()["roles"]) == 3
 
     asyncio.run(check())
+
+
+def test_passwordless_accounts_isolated_metrics_same_name_actions_and_admin_panel():
+    async def check():
+        demo = create_demo_api()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            async with serve(demo) as api_url:
+                async with httpx.AsyncClient() as spec_http:
+                    demo_spec = (await spec_http.get(api_url + "/openapi.json")).raise_for_status().json()
+                large = _build_large_openapi_spec(120)
+                demo_spec["paths"].update(large["paths"])
+                demo_spec.setdefault("components", {}).setdefault("schemas", {}).update(large["components"]["schemas"])
+                spec_path = Path(tmpdir) / "merged_openapi.json"
+                spec_path.write_text(json.dumps(demo_spec), encoding="utf-8")
+
+                cfg = GatewayConfig(
+                    openapi_source=str(spec_path),
+                    rest_base_url=api_url,
+                    poll_interval_secs=0,
+                    data_dir=tmpdir,
+                    admin_api_key="adm-secret-acc",
+                )
+                adm_hdrs = {"X-Admin-Key": "adm-secret-acc"}
+
+                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http:
+                    # 1. Passwordless login by nickname (no admin key needed!)
+                    r_alice = await http.post(gw_url + "/accounts/login", json={"nickname": "@Alice_Shop", "label": "Алиса"})
+                    assert r_alice.status_code == 201
+                    assert r_alice.json()["account"]["id"] == "alice_shop"
+
+                    r_alice_again = await http.post(gw_url + "/accounts/login", json={"nickname": "alice_shop"})
+                    assert r_alice_again.status_code == 200
+                    assert r_alice_again.json()["created"] is False
+
+                    r_bob = await http.post(gw_url + "/accounts/login", json={"nickname": "bob", "label": "Боб"})
+                    assert r_bob.status_code == 201
+
+                    # 2. Both Alice and Bob save a custom action with the SAME name without collision!
+                    for acc_id, marker_desc in (("alice_shop", "Алисин сценарий"), ("bob", "Бобов сценарий")):
+                        save_res = (
+                            await http.post(
+                                gw_url + "/api/actions",
+                                headers={"X-Account-Id": acc_id},
+                                json={
+                                    "name": "shared_macro",
+                                    "description": marker_desc,
+                                    "tags": ["Custom"],
+                                    "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+                                    "plan": {"steps": [{"id": "l", "tool": "list_payments", "arguments": {}}], "return": ["l"]},
+                                },
+                            )
+                        ).raise_for_status().json()
+                        assert save_res["account_id"] == acc_id
+
+                    alice_actions = (await http.get(gw_url + "/actions?account_id=alice_shop")).raise_for_status().json()["actions"]
+                    bob_actions = (await http.get(gw_url + "/actions?account_id=bob")).raise_for_status().json()["actions"]
+                    assert len(alice_actions) == 1 and alice_actions[0]["description"] == "Алисин сценарий"
+                    assert len(bob_actions) == 1 and bob_actions[0]["description"] == "Бобов сценарий"
+
+                    # 3. Issue MCP keys for Alice and Bob and execute tool calls -> metrics stay strictly isolated
+                    tok_alice = (
+                        await http.post(
+                            gw_url + "/agents",
+                            headers=adm_hdrs,
+                            json={"name": "alice-bot", "role": "admin", "account_id": "alice_shop"},
+                        )
+                    ).raise_for_status().json()["token"]
+                    tok_bob = (
+                        await http.post(
+                            gw_url + "/agents",
+                            headers=adm_hdrs,
+                            json={"name": "bob-bot", "role": "admin", "account_id": "bob"},
+                        )
+                    ).raise_for_status().json()["token"]
+
+                    async with Client(gw_url + "/mcp", auth=tok_alice) as a_mcp:
+                        res = await call(a_mcp, "search", {"names": ["shared_macro"], "include_schemas": False})
+                        assert res["result"][0]["description"] == "Алисин сценарий"
+                        await call(a_mcp, "execute", {"plan": {"steps": [{"id": "p", "tool": "get_payment", "arguments": {"payment_id": "demo-1"}}, {"id": "r", "tool": "get_receipt", "arguments": {"receipt_id": {"$ref": "p.receipt_id"}}}], "return": ["p", "r"]}})
+
+                    m_alice = (await http.get(gw_url + "/metrics?account_id=alice_shop")).raise_for_status().json()
+                    m_bob = (await http.get(gw_url + "/metrics?account_id=bob")).raise_for_status().json()
+                    assert m_alice["totals"]["execute_calls"] == 1
+                    assert m_alice["totals"]["total_rest_calls"] == 2
+                    assert m_alice["totals"]["net_tokens_saved"] > 0
+                    assert len(m_alice["events"]) >= 2
+
+                    assert m_bob["totals"]["execute_calls"] == 0
+                    assert m_bob["totals"]["total_rest_calls"] == 0
+                    assert m_bob["totals"]["net_tokens_saved"] == 0
+                    # Only Bob's save_action event
+                    assert all(ev["account_id"] == "bob" for ev in m_bob["events"])
+
+                    # 4. Admin panel account endpoints (protected by X-Admin-Key)
+                    assert (await http.get(gw_url + "/admin/accounts")).status_code == 401
+                    adm_list = (await http.get(gw_url + "/admin/accounts", headers=adm_hdrs)).raise_for_status().json()["accounts"]
+                    by_id = {a["id"]: a for a in adm_list}
+                    assert {"shop_1551443", "alice_shop", "bob"} <= set(by_id)
+                    assert by_id["alice_shop"]["actions_count"] == 1
+                    assert by_id["alice_shop"]["agents_count"] == 1
+                    assert by_id["alice_shop"]["net_tokens_saved"] > 0
+
+                    # Delete Bob via admin -> Bob's actions, keys, metrics removed; Alice untouched
+                    del_bob = (await http.delete(gw_url + "/admin/accounts/bob", headers=adm_hdrs)).raise_for_status().json()
+                    assert del_bob["deleted"] == "bob"
+                    assert del_bob["removed_actions"] == 1
+                    assert del_bob["removed_agents"] == 1
+                    assert (await http.get(gw_url + "/actions?account_id=bob")).raise_for_status().json()["count"] == 0
+                    assert (await http.get(gw_url + "/actions?account_id=alice_shop")).raise_for_status().json()["count"] == 1
+
+                # 5. Restart gateway on same SQLite DATA_DIR -> verify Alice's account, actions, and metrics persisted and Bob stayed deleted
+                async with serve(create_gateway(config=cfg)) as gw_url2, httpx.AsyncClient() as http2:
+                    accs2 = {a["id"] for a in (await http2.get(gw_url2 + "/accounts")).raise_for_status().json()["accounts"]}
+                    assert "alice_shop" in accs2 and "bob" not in accs2
+
+                    m_alice2 = (await http2.get(gw_url2 + "/metrics?account_id=alice_shop")).raise_for_status().json()
+                    assert m_alice2["totals"]["execute_calls"] == 1
+                    assert m_alice2["totals"]["total_rest_calls"] == 2
+                    assert m_alice2["totals"]["net_tokens_saved"] > 0
+
+                    alice_actions2 = (await http2.get(gw_url2 + "/actions?account_id=alice_shop")).raise_for_status().json()["actions"]
+                    assert len(alice_actions2) == 1 and alice_actions2[0]["name"] == "shared_macro"
+
+    asyncio.run(check())

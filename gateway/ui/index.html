@@ -455,10 +455,10 @@
         <div id="source-line" class="subtitle mono">OpenAPI: — | REST: —</div>
       </div>
       <div class="toolbar">
-        <select id="account-select" title="Активный аккаунт магазина ЮKassa (изоляция кастомных действий и пакетов)">
-          <option value="shop_1551443">Магазин 1551443 (основной)</option>
-          <option value="shop_2049102">Магазин 2049102 (второй демо)</option>
+        <select id="account-select" title="Активный аккаунт ЮKassa (изоляция метрик, кастомных действий и пакетов)">
+          <option value="shop_1551443">@shop_1551443 — Песочница ЮKassa</option>
         </select>
+        <button type="button" id="btn-login-account" class="small" title="Войти или создать аккаунт без пароля — просто по нику">Войти по нику</button>
         <label class="switch-label" title="Требовать подтверждение человеком для возвратов, удалений и крупных сумм">
           <input type="checkbox" id="hitl-toggle">
           <span>Подтверждение (HITL)</span>
@@ -487,7 +487,7 @@
         <div id="kpi-per-round-sub" class="kpi-sub">Наивный tools/list vs шлюз</div>
       </article>
       <article class="card">
-        <div class="kpi-title">Сэкономлено за сессию</div>
+        <div id="kpi-session-title" class="kpi-title">Сэкономлено за сессию</div>
         <div id="kpi-session-saved" class="kpi-value">0 ток.</div>
         <div id="kpi-session-sub" class="kpi-sub">Раундов: 0 | REST: 0</div>
       </article>
@@ -506,6 +506,7 @@
       <button type="button" role="tab" id="tab-connect" aria-selected="false">Подключение и роли</button>
       <button type="button" role="tab" id="tab-webhooks" aria-selected="false">Вебхуки ЮKassa</button>
       <button type="button" role="tab" id="tab-logs" aria-selected="false">Журнал запросов</button>
+      <button type="button" role="tab" id="tab-admin" aria-selected="false">Админка</button>
     </div>
 
     <!-- TAB 1: MAPPING -->
@@ -898,7 +899,72 @@
         </div>
       </div>
     </div>
+
+    <!-- TAB 8: ADMIN PANEL -->
+    <div role="tabpanel" id="panel-admin" aria-labelledby="tab-admin" hidden>
+      <div class="panel-box row-gap">
+        <section class="subcard row-gap">
+          <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:0.5rem; align-items:center;">
+            <strong>Админ-панель управления аккаунтами и шлюзом</strong>
+            <span id="admin-tab-status" class="badge warn">Не авторизован</span>
+          </div>
+          <div class="muted">
+            Для управления аккаунтами (создание, сброс, каскадное удаление) нужен ключ администратора шлюза (<code>ADMIN_API_KEY</code>).
+            Обычным пользователям он не нужен — они входят просто по нику без пароля.
+          </div>
+          <div class="filter-row" style="margin-block-end:0;">
+            <input type="password" id="admin-tab-key-input" placeholder="Введите ADMIN_API_KEY" autocomplete="current-password" style="flex:1.5; min-inline-size:220px;">
+            <button type="button" class="primary" id="btn-admin-tab-login">Войти в админку</button>
+            <button type="button" class="small" id="btn-admin-tab-logout">Выйти</button>
+            <button type="button" class="small" id="btn-adm-reload">Обновить OpenAPI</button>
+            <button type="button" class="small danger" id="btn-adm-reset-all">Полный сброс шлюза</button>
+          </div>
+        </section>
+
+        <section id="admin-accounts-box" class="subcard row-gap" hidden>
+          <h2 style="margin:0; font-size:1.05rem;">Управление аккаунтами</h2>
+          <div class="filter-row" style="margin-block-end:0;">
+            <input type="text" id="adm-acc-nick" placeholder="Ник (латиница, напр. petr_shop)" style="flex:1; min-inline-size:180px;">
+            <input type="text" id="adm-acc-label" placeholder="Отображаемое название (опц.)" style="flex:1.4; min-inline-size:200px;">
+            <button type="button" class="primary" id="btn-adm-create-account">Добавить / обновить аккаунт</button>
+          </div>
+          <div tabindex="0" role="region" aria-label="Список аккаунтов" class="table-wrapper">
+            <table>
+              <thead>
+                <tr>
+                  <th>Ник (ID)</th>
+                  <th>Название</th>
+                  <th>Действий</th>
+                  <th>Ключей</th>
+                  <th>Вызовов MCP</th>
+                  <th>Сэкономлено ток.</th>
+                  <th>Управление</th>
+                </tr>
+              </thead>
+              <tbody id="adm-accounts-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    </div>
   </div>
+
+  <!-- MODAL: PASSWORDLESS ACCOUNT LOGIN -->
+  <dialog id="account-login-dialog" class="compact" aria-labelledby="login-dialog-title">
+    <h2 id="login-dialog-title" style="margin-block-start:0;">Вход по нику (без пароля)</h2>
+    <p class="muted">
+      У каждого ника — свои изолированные метрики экономии токенов и свои кастомные действия. В продакшене список подтягивается из сессии ЮKassa; здесь достаточно ввести любой ник.
+    </p>
+    <div class="row-gap">
+      <input type="text" id="login-nick-input" placeholder="Ваш ник (например: alex_shop)" autocomplete="username">
+      <input type="text" id="login-label-input" placeholder="Название магазина (необязательно)">
+      <div id="login-existing-chips" class="btn-group"></div>
+    </div>
+    <div class="dialog-actions">
+      <button type="button" id="login-cancel-btn">Закрыть</button>
+      <button type="button" id="login-submit-btn" class="primary">Войти / Создать</button>
+    </div>
+  </dialog>
 
   <!-- MODAL: INSPECT MAPPING / EVENT -->
   <dialog id="inspect-dialog" aria-labelledby="inspect-title">
@@ -956,9 +1022,12 @@
       roles: [],
       agents: [],
       accounts: [
-        { id: "shop_1551443", label: "Магазин 1551443 (основной)" },
-        { id: "shop_2049102", label: "Магазин 2049102 (второй демо)" },
+        { id: "shop_1551443", nickname: "shop_1551443", label: "Магазин #1551443 (Песочница ЮKassa)" },
       ],
+      accountId: localStorage.getItem("yk_account_id") || "shop_1551443",
+      adminAccounts: [],
+      adminAuthEnabled: false,
+      adminUnlocked: false,
       knownTokens: {},
       whRules: [],
       whDeliveries: [],
@@ -969,8 +1038,16 @@
     };
 
     function selectedAccountId() {
+      return state.accountId || "shop_1551443";
+    }
+
+    function setActiveAccount(accId) {
+      state.accountId = accId || "shop_1551443";
+      localStorage.setItem("yk_account_id", state.accountId);
       const sel = document.getElementById("account-select");
-      return (sel && sel.value) || "shop_1551443";
+      if (sel && [...sel.options].some((o) => o.value === state.accountId)) {
+        sel.value = state.accountId;
+      }
     }
 
     const PRESETS = {
@@ -1030,7 +1107,8 @@
 
     async function apiJson(url, options = {}) {
       const adminKey = sessionStorage.getItem("yk_admin_key") || "";
-      const extra = adminKey ? { "X-Admin-Key": adminKey } : {};
+      const extra = { "X-Account-Id": selectedAccountId() };
+      if (adminKey) extra["X-Admin-Key"] = adminKey;
       const headers = { "Content-Type": "application/json", ...extra, ...(options.headers || {}) };
       const resp = await fetch(url, { ...options, headers });
       const data = await resp.json().catch(() => ({}));
@@ -1115,16 +1193,27 @@
         `Полный каталог: ${comp.naive_tokens} ток. (${(comp.naive_bytes / 1024).toFixed(1)} КБ) vs Шлюз: ${comp.gateway_tokens} ток.`;
 
       const t = m.totals;
+      const activeAcc = state.accounts.find((a) => a.id === selectedAccountId());
+      const nickLabel = activeAcc ? `@${activeAcc.nickname || activeAcc.id}` : `@${selectedAccountId()}`;
+      document.getElementById("kpi-session-title").textContent = `Сэкономлено за сессию (${nickLabel})`;
       document.getElementById("kpi-session-saved").textContent = `${t.net_tokens_saved} ток.`;
       document.getElementById("kpi-session-sub").textContent =
         `Наивно: ${t.naive_session_tokens} vs Шлюз: ${t.gateway_session_tokens} ток. | Раундов: ${t.llm_roundtrips_saved} | REST: ${t.total_rest_calls}`;
 
       const accSel = document.getElementById("account-select");
-      const curAcc = accSel.value || "shop_1551443";
-      accSel.replaceChildren(...state.accounts.map((a) => el("option", { value: a.id }, a.label)));
-      if ([...accSel.options].some((o) => o.value === curAcc)) accSel.value = curAcc;
+      const curAcc = selectedAccountId();
+      accSel.replaceChildren(
+        ...state.accounts.map((a) => el("option", { value: a.id }, `@${a.nickname || a.id} — ${a.label}`))
+      );
+      if ([...accSel.options].some((o) => o.value === curAcc)) {
+        accSel.value = curAcc;
+      } else if (state.accounts.length) {
+        setActiveAccount(state.accounts[0].id);
+        accSel.value = state.accounts[0].id;
+      }
+      document.getElementById("btn-login-account").textContent = `Сменить ник (${nickLabel})`;
       const accBadge = document.getElementById("actions-account-label");
-      if (accBadge) accBadge.textContent = `Аккаунт: ${selectedAccountId()}`;
+      if (accBadge) accBadge.textContent = `Аккаунт: ${nickLabel}`;
 
       const pending = state.approvals.filter((a) => a.status === "pending").length;
       document.getElementById("kpi-hitl").textContent = pending > 0 ? `${pending} ожидают!` : "0 ожидают";
@@ -1276,8 +1365,9 @@
         });
         const btnDel = el("button", { type: "button", className: "small danger" }, "Удалить");
         btnDel.addEventListener("click", () => {
-          openConfirm(`Удалить действие «${act.name}»?`, "Действие будет удалено из памяти шлюза и с диска.", { name: act.name }, "Удалить", true, async () => {
-            await apiJson(`/actions/${encodeURIComponent(act.name)}`, { method: "DELETE" });
+          const acc = selectedAccountId();
+          openConfirm(`Удалить действие «${act.name}»?`, `Действие будет удалено из аккаунта @${acc}.`, { name: act.name, account_id: acc }, "Удалить", true, async () => {
+            await apiJson(`/actions/${encodeURIComponent(act.name)}?account_id=${encodeURIComponent(acc)}`, { method: "DELETE" });
             showToast(`Удалено: ${act.name}`);
             await refreshAll();
           });
@@ -1636,14 +1726,102 @@
       );
     }
 
+    function renderAdminPanel() {
+      const chipsBox = document.getElementById("login-existing-chips");
+      if (chipsBox) {
+        chipsBox.replaceChildren(
+          ...(state.accounts.length ? [el("span", { className: "muted" }, "Быстрый вход:")] : []),
+          ...state.accounts.map((a) => {
+            const chip = el("button", { type: "button", className: a.id === selectedAccountId() ? "small primary" : "small" }, `@${a.nickname || a.id}`);
+            chip.addEventListener("click", async () => {
+              await loginWithNickname(a.id, "");
+            });
+            return chip;
+          })
+        );
+      }
+
+      const stBadge = document.getElementById("admin-tab-status");
+      const box = document.getElementById("admin-accounts-box");
+      if (!state.adminAuthEnabled) {
+        stBadge.textContent = "ADMIN_API_KEY отключён (открытый режим)";
+        stBadge.className = "badge ok";
+        box.hidden = false;
+      } else if (state.adminUnlocked) {
+        stBadge.textContent = "Администратор авторизован ✓";
+        stBadge.className = "badge ok";
+        box.hidden = false;
+      } else {
+        stBadge.textContent = "Требуется ADMIN_API_KEY";
+        stBadge.className = "badge warn";
+        box.hidden = true;
+      }
+
+      const tbody = document.getElementById("adm-accounts-tbody");
+      const rows = (state.adminAccounts || []).map((acc) => {
+        const tr = el("tr");
+        tr.append(el("td", { "data-label": "Ник (ID)", className: "mono" }, `@${acc.nickname || acc.id}`));
+        tr.append(el("td", { "data-label": "Название" }, acc.label || "—"));
+        tr.append(el("td", { "data-label": "Действий" }, String(acc.actions_count ?? 0)));
+        tr.append(el("td", { "data-label": "Ключей" }, String(acc.agents_count ?? 0)));
+        tr.append(el("td", { "data-label": "Вызовов MCP" }, String(acc.total_mcp_calls ?? 0)));
+        tr.append(el("td", { "data-label": "Сэкономлено ток." }, `${acc.net_tokens_saved ?? 0} ток.`));
+
+        const tdOps = el("td", { "data-label": "Управление" });
+        const grp = el("div", { className: "btn-group" });
+        const btnUse = el("button", { type: "button", className: acc.id === selectedAccountId() ? "small primary" : "small" }, acc.id === selectedAccountId() ? "Активен" : "Войти как");
+        btnUse.addEventListener("click", async () => {
+          setActiveAccount(acc.id);
+          showToast(`Активный аккаунт: @${acc.nickname || acc.id}`);
+          await refreshAll();
+        });
+        const btnResetAcc = el("button", { type: "button", className: "small" }, "Сбросить");
+        btnResetAcc.addEventListener("click", () => {
+          openConfirm(`Сбросить данные @${acc.id}?`, "Будут удалены кастомные действия и статистика этого аккаунта.", { account_id: acc.id }, "Сбросить", true, async () => {
+            await apiJson(`/admin/accounts/${encodeURIComponent(acc.id)}/reset`, { method: "POST" });
+            showToast(`Данные аккаунта @${acc.id} сброшены`);
+            await refreshAll();
+          });
+        });
+        const btnDelAcc = el("button", { type: "button", className: "small danger" }, "Удалить");
+        btnDelAcc.addEventListener("click", () => {
+          openConfirm(
+            `Удалить аккаунт @${acc.id}?`,
+            "Будут удалены сам аккаунт, его кастомные действия, выданные MCP-ключи и метрики.",
+            { account_id: acc.id },
+            "Удалить аккаунт",
+            true,
+            async () => {
+              await apiJson(`/admin/accounts/${encodeURIComponent(acc.id)}`, { method: "DELETE" });
+              if (selectedAccountId() === acc.id) setActiveAccount("shop_1551443");
+              showToast(`Аккаунт удалён: @${acc.id}`);
+              await refreshAll();
+            }
+          );
+        });
+        grp.append(btnUse, btnResetAcc, btnDelAcc);
+        tdOps.append(grp);
+        tr.append(tdOps);
+        return tr;
+      });
+      if (!rows.length) {
+        const er = el("tr");
+        er.append(el("td", { colspan: "7", className: "muted" }, "Аккаунтов нет."));
+        tbody.replaceChildren(er);
+      } else {
+        tbody.replaceChildren(...rows);
+      }
+    }
+
     async function refreshAll() {
       try {
         const acc = selectedAccountId();
         const q = `?account_id=${encodeURIComponent(acc)}`;
-        const [authSt, health, metrics, mapping, actions, packs, roles, approvals, policy, agents, whRules, whLog] = await Promise.all([
+        const [authSt, accData, health, metrics, mapping, actions, packs, roles, approvals, policy, agents, whRules, whLog, admAccs] = await Promise.all([
           apiJson("/auth/status").catch(() => ({ admin_auth_enabled: false })),
+          apiJson("/accounts").catch(() => ({ accounts: state.accounts })),
           apiJson("/health"),
-          apiJson("/metrics"),
+          apiJson(`/metrics${q}`),
           apiJson(`/mapping${q}`),
           apiJson(`/actions${q}`),
           apiJson(`/packs${q}`),
@@ -1653,12 +1831,14 @@
           apiAdminOptional("/agents"),
           apiAdminOptional("/webhooks/rules"),
           apiAdminOptional("/webhooks/log"),
+          apiAdminOptional("/admin/accounts"),
         ]);
         const keyBtn = document.getElementById("btn-admin-key");
-        if (authSt.admin_auth_enabled) {
+        state.adminAuthEnabled = Boolean(authSt.admin_auth_enabled);
+        const unlocked = !state.adminAuthEnabled || (Boolean(sessionStorage.getItem("yk_admin_key")) && admAccs !== null);
+        state.adminUnlocked = unlocked;
+        if (state.adminAuthEnabled) {
           keyBtn.hidden = false;
-          const hasKey = Boolean(sessionStorage.getItem("yk_admin_key"));
-          const unlocked = hasKey && approvals !== null;
           keyBtn.classList.toggle("warn-btn", !unlocked);
           keyBtn.textContent = unlocked ? "Ключ админа ✓" : "Ключ админа (вход)";
         } else {
@@ -1667,7 +1847,9 @@
         state.health = health;
         state.metrics = metrics;
         state.mapping = mapping;
-        if (Array.isArray(mapping.accounts) && mapping.accounts.length) state.accounts = mapping.accounts;
+        if (Array.isArray(accData.accounts) && accData.accounts.length) state.accounts = accData.accounts;
+        else if (Array.isArray(mapping.accounts) && mapping.accounts.length) state.accounts = mapping.accounts;
+        state.adminAccounts = admAccs ? (admAccs.accounts || []) : [];
         state.actions = actions.actions || [];
         state.approvals = approvals ? (approvals.approvals || []) : [];
         state.policy = policy || { enabled: false, amount_threshold: 10000 };
@@ -1684,6 +1866,7 @@
         renderWizardAndRoles();
         renderWebhooks();
         renderLogs();
+        renderAdminPanel();
       } catch (err) {
         showToast(`Ошибка обновления: ${err.message}`, true);
       }
@@ -1714,31 +1897,110 @@
       }
     });
 
-    document.getElementById("account-select").addEventListener("change", () => refreshAll());
+    const loginDialog = document.getElementById("account-login-dialog");
 
-    document.getElementById("btn-reload").addEventListener("click", async () => {
+    async function loginWithNickname(nickname, label = "") {
+      try {
+        const res = await apiJson("/accounts/login", {
+          method: "POST",
+          body: JSON.stringify({ nickname: String(nickname || "").trim(), label: String(label || "").trim() }),
+        });
+        setActiveAccount(res.account.id);
+        if (loginDialog.open) loginDialog.close();
+        document.getElementById("login-nick-input").value = "";
+        document.getElementById("login-label-input").value = "";
+        showToast(res.created ? `Создан и активирован аккаунт @${res.account.nickname}` : `Вход выполнен: @${res.account.nickname}`);
+        await refreshAll();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    document.getElementById("account-select").addEventListener("change", (e) => {
+      setActiveAccount(e.target.value);
+      refreshAll();
+    });
+    document.getElementById("btn-login-account").addEventListener("click", () => {
+      document.getElementById("login-nick-input").value = "";
+      document.getElementById("login-label-input").value = "";
+      loginDialog.showModal();
+    });
+    document.getElementById("login-cancel-btn").addEventListener("click", () => loginDialog.close());
+    document.getElementById("login-submit-btn").addEventListener("click", () => {
+      loginWithNickname(
+        document.getElementById("login-nick-input").value,
+        document.getElementById("login-label-input").value
+      );
+    });
+    document.getElementById("login-nick-input").addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        loginWithNickname(
+          document.getElementById("login-nick-input").value,
+          document.getElementById("login-label-input").value
+        );
+      }
+    });
+
+    async function doReloadCatalog() {
       try {
         const rep = await apiJson("/reload", { method: "POST" });
         showToast(`Обновлено: tools=${rep.tools}, новых=${(rep.added || []).length}`);
         await refreshAll();
       } catch (err) { showToast(err.message, true); }
-    });
+    }
 
-    document.getElementById("btn-reset-all").addEventListener("click", () => {
+    function confirmResetGateway() {
       openConfirm(
         "Сбросить весь шлюз к исходному состоянию?",
-        "Будут удалены добавленные OpenAPI overlay-операции, все кастомные действия, кастомные роли, динамические MCP-ключи, правила вебхуков, HITL-заявки и журнал метрик.",
-        { reset: ["openapi_overlay", "custom_actions", "custom_roles", "agents", "webhooks", "approvals", "metrics"] },
+        "Будут удалены добавленные OpenAPI overlay-операции, все кастомные действия, кастомные роли, все созданные аккаунты (кроме базового), динамические MCP-ключи, правила вебхуков, HITL-заявки и журнал метрик.",
+        { reset: ["accounts", "openapi_overlay", "custom_actions", "custom_roles", "agents", "webhooks", "approvals", "metrics"] },
         "Сбросить всё",
         true,
         async () => {
           const res = await apiJson("/admin/reset", { method: "POST" });
           state.knownTokens = {};
           state.overlayPickerSig = "";
+          setActiveAccount("shop_1551443");
           showToast(`Шлюз сброшен: ${res.tools} базовых инструментов`);
           await refreshAll();
         }
       );
+    }
+
+    document.getElementById("btn-reload").addEventListener("click", doReloadCatalog);
+    document.getElementById("btn-adm-reload").addEventListener("click", doReloadCatalog);
+    document.getElementById("btn-reset-all").addEventListener("click", confirmResetGateway);
+    document.getElementById("btn-adm-reset-all").addEventListener("click", confirmResetGateway);
+
+    document.getElementById("btn-admin-tab-login").addEventListener("click", async () => {
+      const val = document.getElementById("admin-tab-key-input").value.trim();
+      if (val) sessionStorage.setItem("yk_admin_key", val);
+      else sessionStorage.removeItem("yk_admin_key");
+      document.getElementById("admin-tab-key-input").value = "";
+      await refreshAll();
+      if (state.adminUnlocked) showToast("Вход в админ-панель выполнен");
+      else showToast("Неверный ключ администратора", true);
+    });
+    document.getElementById("btn-admin-tab-logout").addEventListener("click", async () => {
+      sessionStorage.removeItem("yk_admin_key");
+      await refreshAll();
+      showToast("Выход из админки выполнен");
+    });
+    document.getElementById("btn-adm-create-account").addEventListener("click", async () => {
+      try {
+        const res = await apiJson("/admin/accounts", {
+          method: "POST",
+          body: JSON.stringify({
+            nickname: document.getElementById("adm-acc-nick").value.trim(),
+            label: document.getElementById("adm-acc-label").value.trim(),
+          }),
+        });
+        document.getElementById("adm-acc-nick").value = "";
+        document.getElementById("adm-acc-label").value = "";
+        showToast(res.created ? `Аккаунт создан: @${res.account.nickname}` : `Аккаунт обновлён: @${res.account.nickname}`);
+        await refreshAll();
+      } catch (err) { showToast(err.message, true); }
     });
 
     function setOverlayForm(method, path, opid, summary, tag, fields) {
@@ -2080,7 +2342,11 @@
     document.getElementById("btn-sim-wh-capture").addEventListener("click", () => simulateWebhook("payment.waiting_for_capture", { id: "demo-3", status: "waiting_for_capture" }));
     document.getElementById("btn-sim-wh-succeeded").addEventListener("click", () => simulateWebhook("payment.succeeded", { id: "demo-1", status: "succeeded" }));
 
-    refreshAll();
+    refreshAll().then(() => {
+      if (!localStorage.getItem("yk_account_id")) {
+        loginDialog.showModal();
+      }
+    });
     setInterval(() => {
       if (document.getElementById("autorefresh-toggle").checked && !document.hidden) refreshAll();
     }, 2000);

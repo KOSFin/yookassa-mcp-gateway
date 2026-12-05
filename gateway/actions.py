@@ -74,9 +74,12 @@ class ActionStore:
     def __init__(self, directory: str | Path) -> None:
         self.directory = Path(directory)
 
-    def _path_for(self, name: str) -> Path:
+    def _path_for(self, name: str, account_id: str | None = None) -> Path:
         if not ACTION_NAME_RE.fullmatch(name):
             raise ValueError(f"Invalid action name: {name}")
+        if account_id is not None:
+            safe_acc = re.sub(r"[^a-zA-Z0-9_.-]", "_", str(account_id).strip() or DEFAULT_ACCOUNT_ID)
+            return self.directory / f"{safe_acc}__{name}.json"
         return self.directory / f"{name}.json"
 
     def load_all(self) -> list[CustomAction]:
@@ -92,18 +95,57 @@ class ActionStore:
 
     def save(self, action: CustomAction) -> Path:
         self.directory.mkdir(parents=True, exist_ok=True)
-        target = self._path_for(action.name)
+        target = self._path_for(action.name, action.account_id)
         tmp = target.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(action.to_dict(), ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(tmp, target)
         return target
 
-    def delete(self, name: str) -> bool:
-        target = self._path_for(name)
-        if not target.exists():
-            return False
-        target.unlink()
-        return True
+    def delete(self, name: str, account_id: str | None = None) -> bool:
+        if not ACTION_NAME_RE.fullmatch(name):
+            raise ValueError(f"Invalid action name: {name}")
+        removed = False
+        if account_id is not None:
+            scoped = self._path_for(name, account_id)
+            if scoped.exists():
+                scoped.unlink()
+                removed = True
+            legacy = self._path_for(name, None)
+            if legacy.exists():
+                try:
+                    raw = json.loads(legacy.read_text(encoding="utf-8"))
+                    if str(raw.get("account_id") or DEFAULT_ACCOUNT_ID) == account_id:
+                        legacy.unlink()
+                        removed = True
+                except ValueError:
+                    pass
+            return removed
+
+        legacy = self._path_for(name, None)
+        if legacy.exists():
+            legacy.unlink()
+            removed = True
+        if self.directory.exists():
+            for path in self.directory.glob(f"*__{name}.json"):
+                path.unlink()
+                removed = True
+        return removed
+
+    def delete_for_account(self, account_id: str) -> int:
+        if not self.directory.exists():
+            return 0
+        removed = 0
+        for path in list(self.directory.glob("*.json")):
+            if path.name.startswith(("_", ".")):
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+                if str(raw.get("account_id") or DEFAULT_ACCOUNT_ID) == account_id:
+                    path.unlink()
+                    removed += 1
+            except ValueError:
+                continue
+        return removed
 
     def clear_all(self) -> int:
         if not self.directory.exists():

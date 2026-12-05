@@ -397,6 +397,18 @@ class AgentRegistry:
             self._storage.delete_agent(agent_id)
         return True
 
+    def delete_agents_for_account(self, account_id: str) -> int:
+        to_remove = [
+            ident for ident in self._by_id.values() if not ident.from_env and ident.account_id == account_id
+        ]
+        for ident in to_remove:
+            self._by_id.pop(ident.id, None)
+            if ident.token_hash:
+                self._by_token_hash.pop(ident.token_hash, None)
+        if self._storage is not None:
+            self._storage.delete_agents_for_account(account_id)
+        return len(to_remove)
+
     def list_agents(self) -> list[dict[str, Any]]:
         return [ident.public_dict() for ident in self._by_id.values()]
 
@@ -429,7 +441,7 @@ class AgentRegistry:
         if self.strict_auth:
             raise ValueError("Требуется заголовок Authorization: Bearer <token>")
 
-        account_hdr = lc.get("x-account-id", "").strip() or DEFAULT_ACCOUNT_ID
+        account_hdr = lc.get("x-account-id", "").strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
         role_hdr = lc.get("x-agent-role", "").strip().lower()
         if role_hdr:
             role_policy = self.get_role(role_hdr)

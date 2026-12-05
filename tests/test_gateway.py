@@ -701,6 +701,9 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
                 assert "btn-add-overlay" in ui_resp.text
                 assert "btn-save-custom-role" in ui_resp.text
                 assert "account-select" in ui_resp.text
+                assert "tab-admin" in ui_resp.text
+                assert "account-login-dialog" in ui_resp.text
+                assert "btn-adm-create-account" in ui_resp.text
 
                 # Playground /api/search, /api/execute, /api/actions
                 s_resp = (

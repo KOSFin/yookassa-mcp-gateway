@@ -91,9 +91,30 @@ class GatewayStorage:
             )
             self._conn.execute(
                 """
+                CREATE TABLE IF NOT EXISTS accounts (
+                    id TEXT PRIMARY KEY,
+                    nickname TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS account_metrics_counters (
+                    account_id TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    value INTEGER NOT NULL,
+                    PRIMARY KEY (account_id, key)
+                )
+                """
+            )
+            self._conn.execute(
+                """
                 CREATE TABLE IF NOT EXISTS audit_events (
                     id TEXT PRIMARY KEY,
                     timestamp TEXT NOT NULL,
+                    account_id TEXT NOT NULL DEFAULT 'shop_1551443',
                     kind TEXT NOT NULL,
                     summary TEXT NOT NULL,
                     status TEXT NOT NULL,
@@ -110,6 +131,7 @@ class GatewayStorage:
                 )
                 """
             )
+            self._ensure_column("audit_events", "account_id", "account_id TEXT NOT NULL DEFAULT 'shop_1551443'")
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS metrics_counters (
@@ -142,6 +164,8 @@ class GatewayStorage:
         """Erase all persisted runtime state (agents, custom roles, approvals, policy, metrics, webhooks)."""
         with self._lock, self._conn:
             for table in (
+                "accounts",
+                "account_metrics_counters",
                 "agents",
                 "custom_roles",
                 "approvals",
@@ -151,6 +175,38 @@ class GatewayStorage:
                 "webhook_deliveries",
             ):
                 self._conn.execute(f"DELETE FROM {table}")
+
+    # --- Accounts ---
+
+    def save_account(self, *, account_id: str, nickname: str, label: str, created_at: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO accounts (id, nickname, label, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    nickname = excluded.nickname,
+                    label = excluded.label
+                """,
+                (account_id, nickname, label, created_at),
+            )
+
+    def delete_account(self, account_id: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM accounts WHERE id = ?", (account_id,))
+            return cur.rowcount > 0
+
+    def load_accounts(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, nickname, label, created_at FROM accounts ORDER BY rowid ASC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_agents_for_account(self, account_id: str) -> int:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM agents WHERE account_id = ?", (account_id,))
+            return cur.rowcount
 
     # --- Custom Roles ---
 
@@ -386,6 +442,23 @@ class GatewayStorage:
             rows = self._conn.execute("SELECT key, value FROM metrics_counters").fetchall()
         return {row["key"]: int(row["value"]) for row in rows}
 
+    def load_account_counters(self) -> dict[str, dict[str, int]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT account_id, key, value FROM account_metrics_counters"
+            ).fetchall()
+            if not rows:
+                legacy_rows = self._conn.execute("SELECT key, value FROM metrics_counters").fetchall()
+                if legacy_rows:
+                    return {
+                        "shop_1551443": {row["key"]: int(row["value"]) for row in legacy_rows}
+                    }
+                return {}
+        out: dict[str, dict[str, int]] = {}
+        for row in rows:
+            out.setdefault(row["account_id"], {})[row["key"]] = int(row["value"])
+        return out
+
     def save_counters(self, counters: dict[str, int]) -> None:
         with self._lock, self._conn:
             self._conn.executemany(
@@ -397,20 +470,37 @@ class GatewayStorage:
                 [(k, int(v)) for k, v in counters.items()],
             )
 
+    def save_account_counters(self, account_id: str, counters: dict[str, int]) -> None:
+        with self._lock, self._conn:
+            self._conn.executemany(
+                """
+                INSERT INTO account_metrics_counters (account_id, key, value)
+                VALUES (?, ?, ?)
+                ON CONFLICT(account_id, key) DO UPDATE SET value = excluded.value
+                """,
+                [(account_id, k, int(v)) for k, v in counters.items()],
+            )
+
+    def delete_account_metrics(self, account_id: str) -> None:
+        with self._lock, self._conn:
+            self._conn.execute("DELETE FROM account_metrics_counters WHERE account_id = ?", (account_id,))
+            self._conn.execute("DELETE FROM audit_events WHERE account_id = ?", (account_id,))
+
     def append_audit_event(self, event: dict[str, Any]) -> None:
         with self._lock, self._conn:
             self._conn.execute(
                 """
                 INSERT OR REPLACE INTO audit_events (
-                    id, timestamp, kind, summary, status, agent_name, agent_role,
+                    id, timestamp, account_id, kind, summary, status, agent_name, agent_role,
                     rest_calls, roundtrips_saved, duration_ms, returned_bytes,
                     returned_tokens, saved_tokens, error, response_preview
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     event["id"],
                     event["timestamp"],
+                    event.get("account_id", "shop_1551443"),
                     event["kind"],
                     event["summary"],
                     event["status"],
@@ -427,19 +517,33 @@ class GatewayStorage:
                 ),
             )
 
-    def load_audit_events(self, limit: int = 100) -> list[dict[str, Any]]:
+    def load_audit_events(self, limit: int = 100, account_id: str | None = None) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                """
-                SELECT id, timestamp, kind, summary, status, agent_name, agent_role,
-                       rest_calls, roundtrips_saved, duration_ms, returned_bytes,
-                       returned_tokens, saved_tokens, error, response_preview
-                FROM audit_events
-                ORDER BY rowid DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
+            if account_id:
+                rows = self._conn.execute(
+                    """
+                    SELECT id, timestamp, account_id, kind, summary, status, agent_name, agent_role,
+                           rest_calls, roundtrips_saved, duration_ms, returned_bytes,
+                           returned_tokens, saved_tokens, error, response_preview
+                    FROM audit_events
+                    WHERE account_id = ?
+                    ORDER BY rowid DESC
+                    LIMIT ?
+                    """,
+                    (account_id, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    """
+                    SELECT id, timestamp, account_id, kind, summary, status, agent_name, agent_role,
+                           rest_calls, roundtrips_saved, duration_ms, returned_bytes,
+                           returned_tokens, saved_tokens, error, response_preview
+                    FROM audit_events
+                    ORDER BY rowid DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                ).fetchall()
         return [dict(row) for row in rows]
 
     # --- Webhook deliveries ---

@@ -18,7 +18,7 @@ from jsonschema.exceptions import SchemaError
 from pydantic import JsonValue, ValidationError
 from referencing import Registry
 
-from gateway.actions import ACTION_NAME_RE, CustomAction
+from gateway.actions import ACTION_NAME_RE, DEFAULT_ACCOUNT_ID, CustomAction
 from gateway.compiler import PATH_PARAMETER, Tool
 from gateway.executor import Plan, execute_plan
 
@@ -244,7 +244,7 @@ class ToolRegistry:
         self._upstream_tools: dict[str, Tool] = {}
         self._upstream_remote_names: dict[str, str] = {}
         self._upstream_bridge: UpstreamMCPBridge | None = None
-        self._custom_actions: dict[str, CustomAction] = {}
+        self._custom_actions: dict[tuple[str, str], CustomAction] = {}
 
     def replace(self, tools: tuple[Tool, ...]) -> None:
         """Atomically replace compiled OpenAPI tools while preserving upstream MCP tools and custom actions."""
@@ -294,6 +294,24 @@ class ToolRegistry:
         }
         return snap
 
+    def for_account(self, account_id: str) -> "ToolRegistry":
+        """Return a shallow snapshot containing OpenAPI/upstream tools and only custom actions of `account_id`."""
+        snap = self.snapshot()
+        snap._custom_actions = {
+            k: v
+            for k, v in self._custom_actions.items()
+            if v.account_id in {account_id, "*"}
+        }
+        return snap
+
+    def _lookup_action(self, name: str) -> CustomAction | None:
+        if (DEFAULT_ACCOUNT_ID, name) in self._custom_actions:
+            return self._custom_actions[(DEFAULT_ACCOUNT_ID, name)]
+        for (_, act_name), act in self._custom_actions.items():
+            if act_name == name:
+                return act
+        return None
+
     def list(self) -> tuple[Tool, ...]:
         return (
             tuple(self._upstream_tools.values())
@@ -307,16 +325,21 @@ class ToolRegistry:
     def list_upstream(self) -> tuple[Tool, ...]:
         return tuple(self._upstream_tools.values())
 
-    def list_actions(self) -> tuple[CustomAction, ...]:
-        return tuple(self._custom_actions.values())
+    def list_actions(self, account_id: str | None = None) -> tuple[CustomAction, ...]:
+        if account_id is None:
+            return tuple(self._custom_actions.values())
+        return tuple(
+            act for act in self._custom_actions.values() if act.account_id in {account_id, "*"}
+        )
 
     def get(self, name: str) -> Tool:
         if name in self._upstream_tools:
             return self._upstream_tools[name]
         if name in self._openapi_tools:
             return self._openapi_tools[name]
-        if name in self._custom_actions:
-            return _action_as_tool(self._custom_actions[name])
+        act = self._lookup_action(name)
+        if act is not None:
+            return _action_as_tool(act)
         raise ValueError(f"Unknown tool: {name}")
 
     def register_action(self, action: CustomAction) -> Tool:
@@ -341,7 +364,12 @@ class ToolRegistry:
         except ValidationError as exc:
             raise ValueError(f"Invalid action plan: {exc}") from None
 
-        known_tools = set(self._openapi_tools) | set(self._upstream_tools) | set(self._custom_actions)
+        account_actions = {
+            act.name: act
+            for act in self._custom_actions.values()
+            if act.account_id in {action.account_id, "*"}
+        }
+        known_tools = set(self._openapi_tools) | set(self._upstream_tools) | set(account_actions)
         for step in plan_obj.steps:
             if step.tool == action.name:
                 raise ValueError(f"Action {action.name} cannot call itself")
@@ -355,12 +383,12 @@ class ToolRegistry:
                     act.plan,
                     context={"input_keys": set((act.input_schema.get("properties") or {}).keys())},
                 ).steps
-                if s.tool in self._custom_actions or s.tool == action.name
+                if s.tool in account_actions or s.tool == action.name
             }
-            for name, act in self._custom_actions.items()
+            for name, act in account_actions.items()
         }
         adj[action.name] = {
-            s.tool for s in plan_obj.steps if s.tool in self._custom_actions or s.tool == action.name
+            s.tool for s in plan_obj.steps if s.tool in account_actions or s.tool == action.name
         }
 
         visiting: set[str] = set()
@@ -379,11 +407,22 @@ class ToolRegistry:
 
         dfs(action.name)
 
-        self._custom_actions[action.name] = action
+        self._custom_actions[(action.account_id, action.name)] = action
         return _action_as_tool(action)
 
-    def remove_action(self, name: str) -> bool:
-        return self._custom_actions.pop(name, None) is not None
+    def remove_action(self, name: str, account_id: str | None = None) -> bool:
+        if account_id is not None:
+            return self._custom_actions.pop((account_id, name), None) is not None
+        keys = [k for k in self._custom_actions if k[1] == name]
+        for k in keys:
+            self._custom_actions.pop(k, None)
+        return bool(keys)
+
+    def remove_actions_for_account(self, account_id: str) -> int:
+        keys = [k for k, v in self._custom_actions.items() if v.account_id == account_id]
+        for k in keys:
+            self._custom_actions.pop(k, None)
+        return len(keys)
 
     def clear_actions(self) -> int:
         count = len(self._custom_actions)
@@ -426,13 +465,13 @@ class ToolRegistry:
             remote_name = self._upstream_remote_names.get(name, name)
             return await self._upstream_bridge.call_tool(remote_name, arguments)
 
-        if name in self._custom_actions:
-            action = self._custom_actions[name]
+        action = self._lookup_action(name)
+        if action is not None:
             input_keys = set((action.input_schema.get("properties") or {}).keys())
             plan_obj = Plan.model_validate(action.plan, context={"input_keys": input_keys})
             return await execute_plan(
                 plan_obj,
-                self,
+                self.for_account(action.account_id),
                 action_inputs=arguments,
                 _depth=_depth + 1,
                 _call_budget=_call_budget,

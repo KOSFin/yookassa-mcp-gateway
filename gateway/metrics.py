@@ -1,13 +1,16 @@
-"""Token-savings telemetry and request event log for the MCP gateway."""
+"""Token-savings telemetry and per-account request event log for the MCP gateway."""
 
 from __future__ import annotations
 
 import json
 import re
 from collections import deque
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
+
+from gateway.actions import DEFAULT_ACCOUNT_ID
 
 if TYPE_CHECKING:
     from gateway.registry import ToolRegistry
@@ -49,46 +52,126 @@ def _preview(data: Any, limit: int = 160) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
+@dataclass
+class _AccountBucket:
+    max_events: int = 100
+    search_filter_calls: int = 0
+    search_code_calls: int = 0
+    execute_calls: int = 0
+    save_action_calls: int = 0
+    reload_calls: int = 0
+    total_rest_calls: int = 0
+    llm_roundtrips_saved: int = 0
+    actual_search_tokens_spent: int = 0
+    schema_overhead_saved_tokens: int = 0
+    roundtrip_overhead_saved_tokens: int = 0
+    events: deque[dict[str, Any]] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.events = deque(maxlen=self.max_events)
+
+    def counters_dict(self) -> dict[str, int]:
+        return {
+            "search_filter_calls": self.search_filter_calls,
+            "search_code_calls": self.search_code_calls,
+            "execute_calls": self.execute_calls,
+            "save_action_calls": self.save_action_calls,
+            "reload_calls": self.reload_calls,
+            "total_rest_calls": self.total_rest_calls,
+            "llm_roundtrips_saved": self.llm_roundtrips_saved,
+            "actual_search_tokens_spent": self.actual_search_tokens_spent,
+            "schema_overhead_saved_tokens": self.schema_overhead_saved_tokens,
+            "roundtrip_overhead_saved_tokens": self.roundtrip_overhead_saved_tokens,
+        }
+
+    def load_counters(self, raw: dict[str, int]) -> None:
+        self.search_filter_calls = int(raw.get("search_filter_calls", 0))
+        self.search_code_calls = int(raw.get("search_code_calls", 0))
+        self.execute_calls = int(raw.get("execute_calls", 0))
+        self.save_action_calls = int(raw.get("save_action_calls", 0))
+        self.reload_calls = int(raw.get("reload_calls", 0))
+        self.total_rest_calls = int(raw.get("total_rest_calls", 0))
+        self.llm_roundtrips_saved = int(raw.get("llm_roundtrips_saved", 0))
+        self.actual_search_tokens_spent = int(raw.get("actual_search_tokens_spent", 0))
+        self.schema_overhead_saved_tokens = int(raw.get("schema_overhead_saved_tokens", 0))
+        self.roundtrip_overhead_saved_tokens = int(raw.get("roundtrip_overhead_saved_tokens", 0))
+
+
 class GatewayMetrics:
-    """Tracks MCP calls, REST calls, LLM roundtrips saved, and token savings."""
+    """Tracks MCP calls, REST calls, LLM roundtrips saved, and per-account token savings."""
 
     def __init__(self, max_events: int = 100, storage: GatewayStorage | None = None) -> None:
         self._storage = storage
-        self._events: deque[dict[str, Any]] = deque(maxlen=max_events)
-        counters = storage.load_counters() if storage is not None else {}
-        self.search_filter_calls: int = counters.get("search_filter_calls", 0)
-        self.search_code_calls: int = counters.get("search_code_calls", 0)
-        self.execute_calls: int = counters.get("execute_calls", 0)
-        self.save_action_calls: int = counters.get("save_action_calls", 0)
-        self.reload_calls: int = counters.get("reload_calls", 0)
-        self.total_rest_calls: int = counters.get("total_rest_calls", 0)
-        self.llm_roundtrips_saved: int = counters.get("llm_roundtrips_saved", 0)
-        self.actual_search_tokens_spent: int = counters.get("actual_search_tokens_spent", 0)
-        self.schema_overhead_saved_tokens: int = counters.get("schema_overhead_saved_tokens", 0)
-        self.roundtrip_overhead_saved_tokens: int = counters.get("roundtrip_overhead_saved_tokens", 0)
-        if storage is not None:
-            for ev in reversed(storage.load_audit_events(max_events)):
-                self._events.appendleft(ev)
+        self._max_events = max_events
+        self._global_events: deque[dict[str, Any]] = deque(maxlen=max_events)
+        self._buckets: dict[str, _AccountBucket] = {}
 
-    def _persist(self, event: dict[str, Any]) -> None:
-        self._events.appendleft(event)
+        if storage is not None:
+            for acc_id, counters in storage.load_account_counters().items():
+                self._bucket(acc_id).load_counters(counters)
+            for ev in reversed(storage.load_audit_events(max_events)):
+                acc_id = str(ev.get("account_id") or DEFAULT_ACCOUNT_ID)
+                self._global_events.appendleft(ev)
+                self._bucket(acc_id).events.appendleft(ev)
+
+    def _bucket(self, account_id: str | None) -> _AccountBucket:
+        clean = str(account_id or DEFAULT_ACCOUNT_ID).strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
+        bucket = self._buckets.get(clean)
+        if bucket is None:
+            bucket = _AccountBucket(max_events=self._max_events)
+            self._buckets[clean] = bucket
+        return bucket
+
+    @property
+    def search_filter_calls(self) -> int:
+        return sum(b.search_filter_calls for b in self._buckets.values())
+
+    @property
+    def search_code_calls(self) -> int:
+        return sum(b.search_code_calls for b in self._buckets.values())
+
+    @property
+    def execute_calls(self) -> int:
+        return sum(b.execute_calls for b in self._buckets.values())
+
+    @property
+    def save_action_calls(self) -> int:
+        return sum(b.save_action_calls for b in self._buckets.values())
+
+    @property
+    def reload_calls(self) -> int:
+        return sum(b.reload_calls for b in self._buckets.values())
+
+    @property
+    def total_rest_calls(self) -> int:
+        return sum(b.total_rest_calls for b in self._buckets.values())
+
+    @property
+    def llm_roundtrips_saved(self) -> int:
+        return sum(b.llm_roundtrips_saved for b in self._buckets.values())
+
+    @property
+    def actual_search_tokens_spent(self) -> int:
+        return sum(b.actual_search_tokens_spent for b in self._buckets.values())
+
+    @property
+    def schema_overhead_saved_tokens(self) -> int:
+        return sum(b.schema_overhead_saved_tokens for b in self._buckets.values())
+
+    @property
+    def roundtrip_overhead_saved_tokens(self) -> int:
+        return sum(b.roundtrip_overhead_saved_tokens for b in self._buckets.values())
+
+    def _persist(self, account_id: str, event: dict[str, Any]) -> None:
+        clean = str(account_id or DEFAULT_ACCOUNT_ID).strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
+        event["account_id"] = clean
+        bucket = self._bucket(clean)
+        bucket.events.appendleft(event)
+        self._global_events.appendleft(event)
         if self._storage is None:
             return
         self._storage.append_audit_event(event)
-        self._storage.save_counters(
-            {
-                "search_filter_calls": self.search_filter_calls,
-                "search_code_calls": self.search_code_calls,
-                "execute_calls": self.execute_calls,
-                "save_action_calls": self.save_action_calls,
-                "reload_calls": self.reload_calls,
-                "total_rest_calls": self.total_rest_calls,
-                "llm_roundtrips_saved": self.llm_roundtrips_saved,
-                "actual_search_tokens_spent": self.actual_search_tokens_spent,
-                "schema_overhead_saved_tokens": self.schema_overhead_saved_tokens,
-                "roundtrip_overhead_saved_tokens": self.roundtrip_overhead_saved_tokens,
-            }
-        )
+        self._storage.save_account_counters(clean, bucket.counters_dict())
 
     def catalog_comparison(
         self,
@@ -132,21 +215,26 @@ class GatewayMetrics:
         error: str | None = None,
         agent_name: str = "default",
         agent_role: str = "admin",
+        account_id: str = DEFAULT_ACCOUNT_ID,
     ) -> None:
+        clean = str(account_id or DEFAULT_ACCOUNT_ID).strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
+        bucket = self._bucket(clean)
         if mode == "code":
-            self.search_code_calls += 1
+            bucket.search_code_calls += 1
         else:
-            self.search_filter_calls += 1
+            bucket.search_filter_calls += 1
 
-        comp = self.catalog_comparison(registry, gateway_tools_schema)
+        comp = self.catalog_comparison(registry.for_account(clean), gateway_tools_schema)
         ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
-        self.actual_search_tokens_spent += ret_tokens
-        self.schema_overhead_saved_tokens += comp["per_round_saved_tokens"]
+        bucket.actual_search_tokens_spent += ret_tokens
+        bucket.schema_overhead_saved_tokens += comp["per_round_saved_tokens"]
 
         self._persist(
+            clean,
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
+                "account_id": clean,
                 "kind": f"search:{mode}",
                 "summary": query_preview[:160],
                 "status": status,
@@ -160,7 +248,7 @@ class GatewayMetrics:
                 "saved_tokens": max(0, comp["per_round_saved_tokens"] - ret_tokens),
                 "error": error,
                 "response_preview": _preview(returned_data if error is None else error),
-            }
+            },
         )
 
     def record_execute(
@@ -176,24 +264,29 @@ class GatewayMetrics:
         error: str | None = None,
         agent_name: str = "default",
         agent_role: str = "admin",
+        account_id: str = DEFAULT_ACCOUNT_ID,
     ) -> None:
-        self.execute_calls += 1
-        self.total_rest_calls += rest_calls
-        comp = self.catalog_comparison(registry, gateway_tools_schema)
+        clean = str(account_id or DEFAULT_ACCOUNT_ID).strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
+        bucket = self._bucket(clean)
+        bucket.execute_calls += 1
+        bucket.total_rest_calls += rest_calls
+        comp = self.catalog_comparison(registry.for_account(clean), gateway_tools_schema)
         roundtrips_saved = max(0, rest_calls - 1) if status == "ok" else 0
-        self.llm_roundtrips_saved += roundtrips_saved
-        self.schema_overhead_saved_tokens += comp["per_round_saved_tokens"]
+        bucket.llm_roundtrips_saved += roundtrips_saved
+        bucket.schema_overhead_saved_tokens += comp["per_round_saved_tokens"]
         rt_saved_tokens = roundtrips_saved * comp["naive_tokens"]
-        self.roundtrip_overhead_saved_tokens += rt_saved_tokens
+        bucket.roundtrip_overhead_saved_tokens += rt_saved_tokens
 
         ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
         tools_seq = [s.get("tool", "?") for s in plan_dict.get("steps", []) if isinstance(s, dict)]
         summary = " -> ".join(tools_seq)
 
         self._persist(
+            clean,
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
+                "account_id": clean,
                 "kind": "execute:dry_run" if status == "dry_run" else "execute",
                 "summary": summary[:160],
                 "status": status,
@@ -207,7 +300,7 @@ class GatewayMetrics:
                 "saved_tokens": comp["per_round_saved_tokens"] + rt_saved_tokens,
                 "error": error,
                 "response_preview": _preview(returned_data if error is None else error),
-            }
+            },
         )
 
     def record_save_action(
@@ -220,13 +313,18 @@ class GatewayMetrics:
         error: str | None = None,
         agent_name: str = "default",
         agent_role: str = "admin",
+        account_id: str = DEFAULT_ACCOUNT_ID,
     ) -> None:
-        self.save_action_calls += 1
+        clean = str(account_id or DEFAULT_ACCOUNT_ID).strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
+        bucket = self._bucket(clean)
+        bucket.save_action_calls += 1
         ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
         self._persist(
+            clean,
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
+                "account_id": clean,
                 "kind": "save_action",
                 "summary": action_name,
                 "status": status,
@@ -240,16 +338,19 @@ class GatewayMetrics:
                 "saved_tokens": 0,
                 "error": error,
                 "response_preview": _preview(returned_data if error is None else error),
-            }
+            },
         )
 
     def record_reload(self, report: dict[str, Any], *, duration_ms: float, status: str, error: str | None = None) -> None:
-        self.reload_calls += 1
+        bucket = self._bucket(DEFAULT_ACCOUNT_ID)
+        bucket.reload_calls += 1
         ret_bytes, ret_tokens = estimate_tokens(report if error is None else {"error": error})
         self._persist(
+            DEFAULT_ACCOUNT_ID,
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
+                "account_id": DEFAULT_ACCOUNT_ID,
                 "kind": "reload",
                 "summary": f"tools={report.get('tools', '?')} added={len(report.get('added', []))}",
                 "status": status,
@@ -261,21 +362,20 @@ class GatewayMetrics:
                 "saved_tokens": 0,
                 "error": error,
                 "response_preview": _preview(report if error is None else error),
-            }
+            },
         )
 
+    def reset_account(self, account_id: str) -> None:
+        clean = str(account_id or DEFAULT_ACCOUNT_ID).strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
+        self._buckets.pop(clean, None)
+        remaining = [ev for ev in self._global_events if ev.get("account_id") != clean]
+        self._global_events = deque(remaining, maxlen=self._max_events)
+        if self._storage is not None:
+            self._storage.delete_account_metrics(clean)
+
     def reset(self) -> None:
-        self._events.clear()
-        self.search_filter_calls = 0
-        self.search_code_calls = 0
-        self.execute_calls = 0
-        self.save_action_calls = 0
-        self.reload_calls = 0
-        self.total_rest_calls = 0
-        self.llm_roundtrips_saved = 0
-        self.actual_search_tokens_spent = 0
-        self.schema_overhead_saved_tokens = 0
-        self.roundtrip_overhead_saved_tokens = 0
+        self._buckets.clear()
+        self._global_events.clear()
         if self._storage is not None:
             self._storage.save_counters(
                 {
@@ -292,33 +392,79 @@ class GatewayMetrics:
                 }
             )
 
+    def account_stats(
+        self,
+        account_id: str,
+        registry: ToolRegistry,
+        gateway_tools_schema: list[dict[str, Any]],
+    ) -> dict[str, int]:
+        snap = self.snapshot(registry, gateway_tools_schema, account_id=account_id)
+        t = snap["totals"]
+        return {
+            "total_mcp_calls": t["total_mcp_calls"],
+            "total_rest_calls": t["total_rest_calls"],
+            "net_tokens_saved": t["net_tokens_saved"],
+        }
+
     def snapshot(
         self,
         registry: ToolRegistry,
         gateway_tools_schema: list[dict[str, Any]],
+        *,
+        account_id: str | None = None,
     ) -> dict[str, Any]:
-        comp = self.catalog_comparison(registry, gateway_tools_schema)
-        naive_session_tokens = self.total_rest_calls * comp["naive_tokens"]
-        gateway_rounds = self.search_filter_calls + self.search_code_calls + self.execute_calls
-        gateway_session_tokens = gateway_rounds * comp["gateway_tokens"] + self.actual_search_tokens_spent
+        if account_id:
+            clean = str(account_id).strip().lstrip("@").lower()
+            comp = self.catalog_comparison(registry.for_account(clean), gateway_tools_schema)
+            bucket = self._buckets.get(clean) or _AccountBucket(max_events=self._max_events)
+            search_filter = bucket.search_filter_calls
+            search_code = bucket.search_code_calls
+            execute_calls = bucket.execute_calls
+            save_action = bucket.save_action_calls
+            reload_calls = bucket.reload_calls
+            total_rest = bucket.total_rest_calls
+            rt_saved = bucket.llm_roundtrips_saved
+            search_spent = bucket.actual_search_tokens_spent
+            schema_saved = bucket.schema_overhead_saved_tokens
+            rt_tokens_saved = bucket.roundtrip_overhead_saved_tokens
+            events = list(bucket.events)
+        else:
+            clean = None
+            comp = self.catalog_comparison(registry, gateway_tools_schema)
+            search_filter = self.search_filter_calls
+            search_code = self.search_code_calls
+            execute_calls = self.execute_calls
+            save_action = self.save_action_calls
+            reload_calls = self.reload_calls
+            total_rest = self.total_rest_calls
+            rt_saved = self.llm_roundtrips_saved
+            search_spent = self.actual_search_tokens_spent
+            schema_saved = self.schema_overhead_saved_tokens
+            rt_tokens_saved = self.roundtrip_overhead_saved_tokens
+            events = list(self._global_events)
+
+        naive_session_tokens = total_rest * comp["naive_tokens"]
+        gateway_rounds = search_filter + search_code + execute_calls
+        gateway_session_tokens = gateway_rounds * comp["gateway_tokens"] + search_spent
         net_saved = max(0, naive_session_tokens - gateway_session_tokens)
-        total_mcp_calls = gateway_rounds + self.save_action_calls
-        return {
+        total_mcp_calls = gateway_rounds + save_action
+
+        out: dict[str, Any] = {
             "comparison": comp,
             "totals": {
                 "total_mcp_calls": total_mcp_calls,
-                "search_filter_calls": self.search_filter_calls,
-                "search_code_calls": self.search_code_calls,
-                "execute_calls": self.execute_calls,
-                "save_action_calls": self.save_action_calls,
-                "reload_calls": self.reload_calls,
-                "total_rest_calls": self.total_rest_calls,
-                "llm_roundtrips_saved": self.llm_roundtrips_saved,
+                "search_filter_calls": search_filter,
+                "search_code_calls": search_code,
+                "execute_calls": execute_calls,
+                "save_action_calls": save_action,
+                "reload_calls": reload_calls,
+                "total_rest_calls": total_rest,
+                "llm_roundtrips_saved": rt_saved,
                 "naive_session_tokens": naive_session_tokens,
                 "gateway_session_tokens": gateway_session_tokens,
-                "schema_overhead_saved_tokens": self.schema_overhead_saved_tokens,
-                "roundtrip_overhead_saved_tokens": self.roundtrip_overhead_saved_tokens,
-                "actual_search_tokens_spent": self.actual_search_tokens_spent,
+                "schema_overhead_saved_tokens": schema_saved,
+                "roundtrip_overhead_saved_tokens": rt_tokens_saved,
+                "actual_search_tokens_spent": search_spent,
                 "net_tokens_saved": net_saved,
             },
             "formula_note": (
@@ -327,5 +473,8 @@ class GatewayMetrics:
                 "Со шлюзом (gateway_session_tokens) LLM видит только 3 инструмента в каждом раунде search/execute + ответы search. "
                 "Чистая экономия (net_tokens_saved) = naive_session_tokens − gateway_session_tokens."
             ),
-            "events": list(self._events),
+            "events": events,
         }
+        if clean is not None:
+            out["account_id"] = clean
+        return out
