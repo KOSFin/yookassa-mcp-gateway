@@ -1,12 +1,16 @@
 import asyncio
 
+from pathlib import Path
+
 import httpx
 import pytest
 from pydantic_monty import AsyncMonty
 
-from gateway.codemode import MAX_CODE_BYTES, MAX_RESULT_BYTES, search_catalog
-from gateway.compiler import compile_openapi
+from gateway.codemode import MAX_CODE_BYTES, MAX_QUERY_CHARS, MAX_RESULT_BYTES, filter_catalog, search_catalog
+from gateway.compiler import compile_openapi, load_openapi
 from gateway.registry import ToolRegistry
+
+YOO_SPEC = Path(__file__).resolve().parents[1] / "specs" / "yookassa.yaml"
 
 
 def _sample_registry(http: httpx.AsyncClient) -> ToolRegistry:
@@ -95,5 +99,44 @@ def test_codemode_queries_metadata_and_enforces_sandbox_limits():
             for bad_code in ("open('/etc/passwd').read()", "while True:\n    pass", "'x' * 999999999"):
                 with pytest.raises(ValueError, match="Search failed"):
                     await search_catalog(bad_code, registry, monty)
+
+    asyncio.run(check())
+
+
+def test_filter_catalog_regex_metadata_and_size_guard():
+    async def check():
+        async with httpx.AsyncClient() as http:
+            registry = _sample_registry(http)
+
+            # Empty filter lists all summaries without schemas
+            all_tools = filter_catalog(registry)
+            assert [t["name"] for t in all_tools] == ["create_payment", "list_payments", "get_receipt"]
+            assert "input_schema" not in all_tools[0]
+
+            # Regex query
+            by_regex = filter_catalog(registry, query="create|receipt")
+            assert [t["name"] for t in by_regex] == ["create_payment", "get_receipt"]
+
+            # Invalid regex falls back safely to literal match
+            assert filter_catalog(registry, query="[unclosed") == []
+
+            # Tag and method filters
+            assert [t["name"] for t in filter_catalog(registry, tag="payments", method="get")] == ["list_payments"]
+
+            # Exact names + include_schemas
+            with_schemas = filter_catalog(registry, names=["get_receipt"], include_schemas=True)
+            assert len(with_schemas) == 1
+            assert with_schemas[0]["input_schema"]["required"] == ["receipt_id"]
+
+            # Query length guard
+            with pytest.raises(ValueError, match="Search query exceeds"):
+                filter_catalog(registry, query="a" * (MAX_QUERY_CHARS + 1))
+
+            # YooKassa post_payments full schema exceeds 16 KiB and guides caller to Code Mode
+            yoo_reg = ToolRegistry("https://api.yookassa.ru/v3", http)
+            yoo_reg.replace(compile_openapi(await load_openapi(str(YOO_SPEC), http)).tools)
+            assert len(filter_catalog(yoo_reg)) == 36
+            with pytest.raises(ValueError, match="use search\\(code=\\.\\.\\.\\)"):
+                filter_catalog(yoo_reg, names=["post_payments"], include_schemas=True)
 
     asyncio.run(check())

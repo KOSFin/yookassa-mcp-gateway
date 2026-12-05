@@ -68,6 +68,22 @@ def test_streamable_http_plan_health_catalog_and_manual_reload():
                 names = await call(client, "search", {"code": '[t["name"] for t in tools]'})
                 assert len(names["result"]) == 7
 
+                # Hybrid structured/regex search mode over Streamable HTTP
+                filtered_tools = await call(client, "search", {"query": "payment|receipt", "tag": "Receipts"})
+                assert [t["name"] for t in filtered_tools["result"]] == ["get_receipt"]
+                assert "input_schema" not in filtered_tools["result"][0]
+
+                with_schemas = await call(
+                    client, "search", {"names": ["get_receipt"], "include_schemas": True}
+                )
+                assert with_schemas["result"][0]["input_schema"]["required"] == ["receipt_id"]
+
+                # Mutual exclusion of code and structured filters
+                err_msg = await call(
+                    client, "search", {"query": "payment", "code": '[t["name"] for t in tools]'}, error=True
+                )
+                assert "not both" in err_msg
+
                 schemas = await call(
                     client,
                     "search",

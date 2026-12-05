@@ -16,7 +16,7 @@ from pydantic_monty import AsyncMonty
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
-from gateway.codemode import search_catalog
+from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
 from gateway.executor import Plan, execute_plan
 from gateway.registry import ToolRegistry
@@ -80,16 +80,40 @@ def create_gateway(
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
 
     @mcp.tool
-    async def search(code: str) -> dict[str, JsonValue]:
-        """Evaluate Python against `tools`, a list of dictionaries. Each dictionary has
-        name, description, method, path, tags, input_schema and response_schema keys.
-        Return the final expression's JSON value in result. To list names use
-        [t["name"] for t in tools]. To filter by keyword or tag use
-        [t for t in tools if "keyword" in t["name"] or "Payments" in t["tags"]].
-        Select fewer fields if the result is too large. Use execute to run operations.
+    async def search(
+        query: str | None = None,
+        names: list[str] | None = None,
+        tag: str | None = None,
+        method: str | None = None,
+        include_schemas: bool = False,
+        code: str | None = None,
+    ) -> dict[str, JsonValue]:
+        """Discover REST operations in the catalog. Two modes (do not combine both):
+        1. Structured/regex filter (recommended for fast lookup):
+           - search(query="payment|receipt") — regex search over name, path, tags, description (or search() to list all)
+           - search(tag="Payments", method="GET") — filter by OpenAPI tag or HTTP method
+           - search(names=["get_payment", "get_receipt"], include_schemas=True) — get full input/response schemas
+        2. Code Mode (Python in Monty sandbox over `tools` list):
+           - search(code='[t["name"] for t in tools if "Payments" in t["tags"]]')
+           Use Code Mode when a schema is larger than 16 KiB or you need custom field projection.
         """
         try:
-            return {"result": await search_catalog(code, registry, monty)}
+            if code is not None:
+                if any(v is not None for v in (query, names, tag, method)) or include_schemas:
+                    raise ValueError(
+                        "Pass either 'code' or structured filter parameters (query/names/tag/method/include_schemas), not both."
+                    )
+                return {"result": await search_catalog(code, registry, monty)}
+            return {
+                "result": filter_catalog(
+                    registry,
+                    query=query,
+                    names=names,
+                    tag=tag,
+                    method=method,
+                    include_schemas=include_schemas,
+                )
+            }
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
