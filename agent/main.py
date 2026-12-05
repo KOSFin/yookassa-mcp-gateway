@@ -27,7 +27,7 @@ SYSTEM = (
     "   - Pass `dry_run: true` on `execute` before risky, financial, or batch (`for_each`) mutations if the user wants a preview/impact report — GET calls still run to resolve `for_each`/`when`, while writes are simulated with `affected_ids` and `total_amount_minor`.\n"
     "   - `steps`: list of `{\"id\": \"p\", \"tool\": \"...\", \"arguments\": {...}}`, `return`: list of step IDs.\n"
     "   - Put request body fields inside `arguments.body` when the tool's `input_schema` has a `body` property.\n"
-    "   - When Official YooKassa MCP tools (`source: \"upstream_mcp\"`) are present in a fiscalized 54-FZ shop, `yk_create_payment` fails with `Receipt is missing or illegal`; prefer `yk_create_invoice` (with `amount`, `cart`, `expires_at` in ISO UTC) or direct REST `post_payments` (with `body.receipt` and `body.confirmation`).\n"
+    "   - For a 54-FZ payment, inspect the Official YooKassa MCP create_payment schema. Pass receipt when supported. If absent, use REST post_payments with body.receipt.\n"
     "   - Chain steps with `{\"$ref\": \"step.field\"}` (e.g. `\"receipt_id\": {\"$ref\": \"p.receipt_id\"}`).\n"
     "   - Batch over a list (`for_each` is a field on the step calling the real tool, NEVER a `tool` name):\n"
     "     `{\"id\": \"r\", \"tool\": \"get_receipt\", \"for_each\": {\"$ref\": \"payments\"}, \"arguments\": {\"receipt_id\": {\"$item\": \"receipt_id\"}}}` (use `{\"$item\": \"\"}` for scalars).\n"

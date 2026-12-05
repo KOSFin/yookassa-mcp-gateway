@@ -18,9 +18,12 @@ def test_role_scopes_and_issued_bearer_tokens():
         demo = create_demo_api()
         async with (
             serve(demo) as api_url,
-            serve(create_gateway(api_url + "/openapi.json", api_url, poll_interval_secs=0, custom_actions_dir="")) as gw_url,
+            serve(create_gateway(config=GatewayConfig(
+                openapi_source=api_url + "/openapi.json", rest_base_url=api_url,
+                poll_interval_secs=0, admin_api_key="test-admin",
+            ))) as gw_url,
         ):
-            async with httpx.AsyncClient() as http:
+            async with httpx.AsyncClient(headers={"X-Admin-Key": "test-admin"}) as http:
                 # 1. Admin creates a read-only custom action and a refund custom action
                 (
                     await http.post(

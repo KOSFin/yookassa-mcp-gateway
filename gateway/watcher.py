@@ -20,6 +20,7 @@ from gateway.upstream import UpstreamMCPBridge
 
 LOGGER = logging.getLogger(__name__)
 OVERLAY_OP_ID_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$")
+UPSTREAM_RETRY_SECS = 45.0
 OVERLAY_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
 
 
@@ -129,6 +130,7 @@ class CatalogManager:
         self.upstream_bridge = upstream_bridge
         self.overlay_path = Path(overlay_path) if overlay_path else None
         self._lock = asyncio.Lock()
+        self._upstream_lock = asyncio.Lock()
 
         self._overlay_ops: dict[str, dict[str, Any]] = {}
         self._load_overlay()
@@ -271,6 +273,10 @@ class CatalogManager:
         return count
 
     async def sync_upstream(self) -> dict[str, Any]:
+        async with self._upstream_lock:
+            return await self._sync_upstream()
+
+    async def _sync_upstream(self) -> dict[str, Any]:
         if self.upstream_bridge is None:
             return {"enabled": False, "tools": 0, "error": None}
         try:
@@ -280,9 +286,9 @@ class CatalogManager:
             LOGGER.info("Synced %d upstream MCP tools from %s", len(tools), self.upstream_bridge.url)
             return {"enabled": True, "tools": len(tools), "error": None}
         except Exception as exc:
-            self.upstream_error = str(exc)
+            self.upstream_error = f"Upstream MCP sync failed ({type(exc).__name__})"
             LOGGER.warning("Upstream MCP sync failed (%s): %s", self.upstream_bridge.url, exc)
-            return {"enabled": True, "tools": len(self.registry.list_upstream()), "error": str(exc)}
+            return {"enabled": True, "tools": len(self.registry.list_upstream()), "error": self.upstream_error}
 
     async def reload(self, *, force: bool = True, include_upstream: bool = False) -> dict[str, Any]:
         async with self._lock:
@@ -336,7 +342,7 @@ class CatalogManager:
                 else loaded.sha256
             )
 
-            self.registry.replace(compilation.tools)
+            self.registry.replace(compilation.tools, spec_hash=effective_hash)
             self.base_spec_hash = loaded.sha256
             self.overlay_hash = ov_hash
             self.spec_hash = effective_hash
@@ -370,9 +376,19 @@ class CatalogManager:
 
     async def watch_loop(self) -> None:
         """Periodically check the OpenAPI source and reload if its contents changed."""
+        loop = asyncio.get_running_loop()
+        next_spec = loop.time() + self.poll_interval_secs if self.poll_interval_secs > 0 else float("inf")
+        next_upstream = loop.time() + UPSTREAM_RETRY_SECS if self.upstream_bridge else float("inf")
         while True:
+            await asyncio.sleep(max(0, min(next_spec, next_upstream) - loop.time()))
+            if loop.time() >= next_upstream:
+                if self.upstream_error or not self.registry.list_upstream():
+                    await self.sync_upstream()
+                next_upstream = loop.time() + UPSTREAM_RETRY_SECS
+            if loop.time() < next_spec:
+                continue
+            next_spec = loop.time() + self.poll_interval_secs
             try:
-                await asyncio.sleep(self.poll_interval_secs)
                 await self.reload(force=False)
             except asyncio.CancelledError:
                 raise

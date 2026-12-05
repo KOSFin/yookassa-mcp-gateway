@@ -80,6 +80,8 @@ class GatewayStorage:
                 )
                 """
             )
+            self._ensure_column("approvals", "account_id", "account_id TEXT NOT NULL DEFAULT 'shop_1551443'")
+            self._ensure_column("approvals", "max_amount_minor", "max_amount_minor INTEGER")
             self._conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS policy_state (
@@ -377,6 +379,14 @@ class GatewayStorage:
                 (1 if enabled else 0, int(amount_threshold)),
             )
 
+    def transition_approval(self, approval_id: str, expected: str, status: str, resolved_at: str) -> bool:
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                "UPDATE approvals SET status = ?, resolved_at = ? WHERE id = ? AND status = ?",
+                (status, resolved_at, approval_id, expected),
+            )
+            return cursor.rowcount == 1
+
     def upsert_approval(self, item: dict[str, Any]) -> None:
         plan_json = json.dumps(item["plan"], ensure_ascii=False)
         risky_json = json.dumps(item["risky_steps"], ensure_ascii=False)
@@ -385,9 +395,9 @@ class GatewayStorage:
             self._conn.execute(
                 """
                 INSERT INTO approvals (
-                    id, plan_hash, plan_json, risky_steps_json, status, created_at, resolved_at, result_json, error
+                    id, plan_hash, plan_json, risky_steps_json, status, created_at, resolved_at, result_json, error, account_id, max_amount_minor
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     status = excluded.status,
                     resolved_at = excluded.resolved_at,
@@ -404,6 +414,8 @@ class GatewayStorage:
                     item.get("resolved_at"),
                     result_json,
                     item.get("error"),
+                    item["account_id"],
+                    item.get("max_amount_minor"),
                 ),
             )
 
@@ -411,7 +423,7 @@ class GatewayStorage:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT id, plan_hash, plan_json, risky_steps_json, status, created_at, resolved_at, result_json, error
+                SELECT id, plan_hash, plan_json, risky_steps_json, status, created_at, resolved_at, result_json, error, account_id, max_amount_minor
                 FROM approvals
                 ORDER BY rowid DESC
                 LIMIT ?
@@ -424,6 +436,8 @@ class GatewayStorage:
                 {
                     "id": row["id"],
                     "plan_hash": row["plan_hash"],
+                    "max_amount_minor": row["max_amount_minor"],
+                    "account_id": row["account_id"],
                     "plan": json.loads(row["plan_json"]),
                     "risky_steps": json.loads(row["risky_steps_json"]),
                     "status": row["status"],

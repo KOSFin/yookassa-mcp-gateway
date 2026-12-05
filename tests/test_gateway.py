@@ -21,7 +21,7 @@ from mock_api.main import create_demo_api
 async def serve(app):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
-        server = uvicorn.Server(uvicorn.Config(app, lifespan="on", log_level="error", ws="none"))
+        server = uvicorn.Server(uvicorn.Config(app, lifespan="on", log_level="error", ws="none", proxy_headers=False))
         task = asyncio.create_task(server.serve(sockets=[listener]))
         try:
             async with asyncio.timeout(10):
@@ -687,10 +687,10 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
         ):
             async with httpx.AsyncClient(follow_redirects=False) as http:
                 root_resp = await http.get(gw_url + "/")
-                assert root_resp.status_code == 307
-                assert root_resp.headers["location"] == "/ui"
-
-                ui_resp = (await http.get(gw_url + "/ui")).raise_for_status()
+                ui_resp = root_resp.raise_for_status()
+                redirect = await http.get(gw_url + "/ui")
+                assert redirect.status_code == 307
+                assert redirect.headers["location"] == "/"
                 assert "color-scheme" in ui_resp.text
                 assert "OpenAPI ↔ MCP" in ui_resp.text
                 assert "Репетиция (Dry-Run)" in ui_resp.text

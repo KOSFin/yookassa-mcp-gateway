@@ -65,6 +65,7 @@ class Tool:
     tags: tuple[str, ...] = ()
     source: str = "openapi"
     operation_id_explicit: bool = True
+    upstream_name: str | None = None
 
 
 @dataclass(frozen=True)

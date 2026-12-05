@@ -28,6 +28,10 @@ class GatewayConfig:
     require_approval: bool = False
     approval_amount_threshold: int = 10000
     agent_tokens: str = ""
+    demo_mode: bool = False
+    strict_agent_auth: bool = False
+    trusted_proxies: str = ""
+    cors_allow_origins: str = ""
     data_dir: str = ""
     admin_api_key: str = ""
     webhook_secret: str = ""
@@ -76,6 +80,10 @@ class GatewayConfig:
             require_approval=_parse_bool(os.environ.get("REQUIRE_APPROVAL", ""), default=False),
             approval_amount_threshold=int(threshold_raw),
             agent_tokens=os.environ.get("AGENT_TOKENS", ""),
+            demo_mode=_parse_bool(os.environ.get("DEMO_MODE", "")),
+            strict_agent_auth=_parse_bool(os.environ.get("STRICT_AGENT_AUTH", "")),
+            trusted_proxies=os.environ.get("TRUSTED_PROXIES", ""),
+            cors_allow_origins=os.environ.get("CORS_ALLOW_ORIGINS", ""),
             data_dir=data_dir,
             admin_api_key=os.environ.get("ADMIN_API_KEY", "").strip(),
             webhook_secret=os.environ.get("WEBHOOK_SECRET", "").strip(),

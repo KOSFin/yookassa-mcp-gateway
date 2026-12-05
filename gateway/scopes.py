@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from gateway.actions import DEFAULT_ACCOUNT_ID
 from gateway.executor import Plan
-from gateway.policy import _extract_amount_minor_units, is_read_only_tool
+from gateway.policy import _extract_amount_minor_units, _has_invalid_amount, is_read_only_tool
 
 if TYPE_CHECKING:
     from gateway.compiler import Tool
@@ -173,13 +173,17 @@ class AgentContext:
 class AgentRegistry:
     """Manages built-in/custom roles and per-agent API tokens with optional SQLite persistence."""
 
-    def __init__(self, agent_tokens_env: str = "", storage: GatewayStorage | None = None) -> None:
+    def __init__(
+        self, agent_tokens_env: str = "", storage: GatewayStorage | None = None,
+        *, strict_auth: bool = False, demo_mode: bool = False,
+    ) -> None:
         self._storage = storage
         self._agent_tokens_env = agent_tokens_env
         self._by_id: dict[str, AgentIdentity] = {}
         self._by_token_hash: dict[str, AgentIdentity] = {}
         self._custom_roles: dict[str, RolePolicy] = {}
-        self.strict_auth: bool = bool(agent_tokens_env.strip())
+        self._strict_auth = strict_auth or bool(agent_tokens_env.strip())
+        self.demo_mode = demo_mode
 
         if storage is not None:
             for rrow in storage.load_custom_roles():
@@ -418,6 +422,10 @@ class AgentRegistry:
         self._by_token_hash.clear()
         self._load_env_tokens()
 
+    @property
+    def strict_auth(self) -> bool:
+        return self._strict_auth or bool(self._by_id)
+
     def resolve_headers(self, headers: dict[str, str] | None) -> AgentContext:
         lc = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
         auth = lc.get("authorization", "").strip()
@@ -438,17 +446,20 @@ class AgentRegistry:
                 )
             raise ValueError("Неверный или отозванный Bearer-токен агента")
 
-        if self.strict_auth:
+        if self.strict_auth and not self.demo_mode:
             raise ValueError("Требуется заголовок Authorization: Bearer <token>")
 
         account_hdr = lc.get("x-account-id", "").strip().lstrip("@").lower() or DEFAULT_ACCOUNT_ID
+        if self.demo_mode:
+            return AgentContext(name="demo", role="analyst", account_id=account_hdr)
+        # Preserve role previews in unconfigured local mode, limited to built-in roles.
         role_hdr = lc.get("x-agent-role", "").strip().lower()
-        if role_hdr:
-            role_policy = self.get_role(role_hdr)
+        if role_hdr in {"support", "analyst"}:
+            role_policy = ROLES[role_hdr]
             agent_name = lc.get("x-agent-name", "").strip() or f"preview-{role_hdr}"
             return AgentContext(
                 name=agent_name,
-                role=role_lc if (role_lc := role_policy.name) else role_hdr,
+                role=role_policy.name,
                 account_id=account_hdr,
                 policy_obj=role_policy,
             )
@@ -534,16 +545,23 @@ def check_plan_scope(
         if not ok:
             raise ValueError(f"Доступ запрещён для роли '{role.name}' на шаге {step.id}: {reason}")
 
-        if role.max_amount_minor is not None and not is_read_only_tool(tool):
-            amt = _extract_amount_minor_units(step.arguments)
-            if amt is not None and amt > role.max_amount_minor:
-                raise ValueError(
-                    f"Доступ запрещён для роли '{role.name}' на шаге {step.id}: "
-                    f"сумма {amt} коп. превышает лимит роли ({role.max_amount_minor} коп.)"
-                )
+        check_amount_scope(tool, step.arguments, role, runtime=False)
 
         if step.tool in custom_actions and step.tool not in seen:
             act = custom_actions[step.tool]
             input_keys = set((act.input_schema.get("properties") or {}).keys())
             inner_plan = Plan.model_validate(act.plan, context={"input_keys": input_keys})
             check_plan_scope(inner_plan, role, registry, seen | {step.tool})
+
+
+def check_amount_scope(tool: Tool, arguments: dict[str, Any], role: RolePolicy, *, runtime: bool = True) -> None:
+    if role.max_amount_minor is None or tool.source == "custom" or is_read_only_tool(tool):
+        return
+    amount = _extract_amount_minor_units(arguments)
+    if amount is not None and amount > role.max_amount_minor:
+        raise ValueError(
+            f"Доступ запрещён для роли '{role.name}': сумма {amount} коп. "
+            f"превышает лимит роли ({role.max_amount_minor} коп.)"
+        )
+    if runtime and _has_invalid_amount(arguments):
+        raise ValueError(f"Доступ запрещён для роли '{role.name}': не удалось проверить сумму")

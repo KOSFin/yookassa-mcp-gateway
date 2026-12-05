@@ -138,11 +138,11 @@ def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
             return {"id": id, "status": "pending"}
 
         @mcp.tool
-        async def get_payments() -> dict[str, object]:
+        async def get_payments_list() -> dict[str, object]:
             return {"items": list(created_payments)}
 
         @mcp.tool
-        async def get_refunds() -> dict[str, object]:
+        async def get_refunds_list() -> dict[str, object]:
             return {"items": []}
 
         return mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True, json_response=True), created_payments
@@ -165,7 +165,7 @@ def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
                 pack_res = (await http.post(gw_url + "/packs/yookassa_sandbox_mcp/install")).raise_for_status().json()
                 assert set(pack_res["installed"]) == {"yk_create_and_inspect_invoice", "yk_sandbox_overview"}
 
-                # 2. yk_sandbox_overview runs yk_get_payments + yk_get_refunds without HITL block
+                # 2. yk_sandbox_overview runs yk_get_payments_list + yk_get_refunds_list without HITL block
                 overview = await call(
                     client,
                     "execute",
@@ -174,7 +174,13 @@ def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
                 assert overview["ov"]["payments"] == {"items": []}
                 assert overview["ov"]["refunds"] == {"items": []}
 
-                # 3. dry_run runs yk_get_refunds (read-only), simulates yk_create_payment, sums top-level amount
+                schema = (await call(client, "search", {
+                    "names": ["yk_create_payment"], "include_schemas": True,
+                }))["result"][0]
+                assert "receipt" not in schema["input_schema"]["properties"]
+                assert "не принимает receipt" in schema["description"]
+
+                # 3. dry_run runs yk_get_refunds_list (read-only), simulates yk_create_payment, sums top-level amount
                 dry = await call(
                     client,
                     "execute",
@@ -182,7 +188,7 @@ def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
                         "dry_run": True,
                         "plan": {
                             "steps": [
-                                {"id": "refs", "tool": "yk_get_refunds", "arguments": {}},
+                                {"id": "refs", "tool": "yk_get_refunds_list", "arguments": {}},
                                 {
                                     "id": "pay",
                                     "tool": "yk_create_payment",
@@ -220,13 +226,152 @@ def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
                 assert blocked["status"] == "approval_required"
                 assert created_payments == []
 
-                # 5. Analyst role sees yk_get_payments/yk_get_refunds + yk_sandbox_overview, NOT yk_create_payment
+                # 5. Analyst role sees yk_get_payments_list/yk_get_refunds_list + yk_sandbox_overview, NOT yk_create_payment
                 analyst_tok = (await http.post(gw_url + "/agents", json={"name": "an", "role": "analyst"})).raise_for_status().json()["token"]
                 async with Client(gw_url + "/mcp", auth=analyst_tok) as analyst_mcp:
                     an_mcp_tools = await call(analyst_mcp, "search", {"tag": "Official MCP"})
                     an_names = {t["name"] for t in an_mcp_tools["result"]}
-                    assert "yk_get_payments" in an_names
-                    assert "yk_get_refunds" in an_names
+                    assert "yk_get_payments_list" in an_names
+                    assert "yk_get_refunds_list" in an_names
                     assert "yk_create_payment" not in an_names
+
+    asyncio.run(check())
+
+
+def test_hackathon_pack_and_atomic_approval_over_http():
+    from pathlib import Path
+
+    from starlette.applications import Starlette
+    from starlette.routing import Route
+    from fastmcp.client.transports import StreamableHttpTransport
+
+    async def check():
+        upstream = FastMCP("Mock hackathon")
+        refund_started = asyncio.Event()
+        release_refund = asyncio.Event()
+        refunds = []
+        payment_id = "00000000-0000-0000-0000-000000000001"
+        amount = {"value": "3.00", "currency": "RUB"}
+        receipt = {"items": [{"description": "Test"}]}
+
+        @upstream.tool
+        def create_payment(
+            amount: dict, receipt: dict, save_payment_method: bool = False, payment_method_id: str = "",
+        ) -> dict:
+            return dict(
+                id=payment_id, amount=amount, receipt=receipt,
+                save_payment_method=save_payment_method, payment_method_id=payment_method_id,
+            )
+
+        @upstream.tool
+        def get_payment(id: str) -> dict:
+            return {"id": id, "amount": amount}
+
+        @upstream.tool
+        def get_receipts(payment_id: str) -> dict:
+            return {"items": [{"id": "test-receipt", "payment_id": payment_id}]}
+
+        @upstream.tool
+        def get_refunds_list(payment_id: str = "") -> dict:
+            return {"items": [refund for refund in refunds if not payment_id or refund["payment_id"] == payment_id]}
+
+        @upstream.tool
+        async def create_refund(payment_id: str, amount: dict, receipt: dict) -> dict:
+            refund_started.set()
+            await release_refund.wait()
+            refund = {"id": "refund-1", "payment_id": payment_id, "amount": amount, "receipt": receipt}
+            refunds.append(refund)
+            return refund
+
+        @upstream.tool
+        def get_refund(id: str) -> dict:
+            return {"id": id}
+
+        @upstream.tool
+        def get_payments_list(status: str = "", limit: int = 1) -> dict:
+            return {"items": [{"id": payment_id, "status": status, "amount": amount}][:limit]}
+
+        @upstream.tool
+        def create_invoice() -> dict:
+            return {"id": "invoice-1"}
+
+        @upstream.tool
+        def get_invoice(id: str) -> dict:
+            return {"id": id}
+
+        async def capture(request: Request) -> JSONResponse:
+            return JSONResponse({
+                "id": request.path_params["payment_id"], "status": "succeeded", **await request.json(),
+            })
+
+        shop = Starlette(routes=[Route("/payments/{payment_id}/capture", capture, methods=["POST"])])
+        app = upstream.http_app(path="/hackathon", transport="streamable-http", stateless_http=True, json_response=True)
+        async with serve(shop) as rest, serve(app) as upstream_url:
+            spec = Path(__file__).resolve().parents[1] / "specs" / "yookassa.yaml"
+            cfg = GatewayConfig(
+                openapi_source=str(spec), rest_base_url=rest, poll_interval_secs=0,
+                upstream_mcp_url=upstream_url + "/hackathon",
+            )
+            async with serve(create_gateway(config=cfg)) as url, httpx.AsyncClient() as http:
+                assert (await http.get(url + "/health")).json()["upstream_mcp_tools"] == 9
+                mapping = (await http.get(url + "/mapping")).raise_for_status().json()["items"]
+                covered = {item["name"]: item["official_mcp_tool"] for item in mapping if item.get("covered_by_official_mcp")}
+                assert len(covered) == 9
+                assert covered["get_payments"] == "get_payments_list"
+
+                account = {"X-Account-Id": "alice"}
+                transport = StreamableHttpTransport(url + "/mcp", headers=account)
+                async with Client(transport) as client:
+                    result = (await call(client, "search", {"names": ["post_payments", "create_payment"]}))["result"]
+                    assert [tool["name"] for tool in result] == ["create_payment", "post_payments"]
+                    schema = (await call(client, "search", {
+                        "names": ["create_payment"], "include_schemas": True,
+                    }))["result"][0]["input_schema"]
+                    assert "receipt" in schema["properties"]
+                    assert "не принимает" not in result[0]["description"]
+                    assert result[1]["official_mcp_tool"] == "create_payment"
+                    installed = (await http.post(
+                        url + "/packs/yookassa_hackathon_pro/install", headers=account,
+                    )).raise_for_status().json()
+                    assert installed["count"] == 5
+
+                    def action(name, args):
+                        return {"steps": [{"id": "a", "tool": name, "arguments": args}], "return": ["a"]}
+
+                    args = {"amount": amount, "receipt": receipt}
+                    saved = await call(client, "execute", {"plan": action("yk_payment_with_saved_method", args)})
+                    assert saved["a"]["payment"]["save_payment_method"] is True
+                    repeated = await call(client, "execute", {"plan": action(
+                        "yk_repeat_payment", {**args, "payment_method_id": "test-method"},
+                    )})
+                    assert repeated["a"]["payment"]["payment_method_id"] == "test-method"
+                    audit = await call(client, "execute", {"plan": action("yk_payment_audit", {"payment_id": payment_id})})
+                    assert set(audit["a"]) == {"payment", "receipts", "refunds"}
+                    captured = await call(client, "execute", {"plan": action("yk_capture_waiting_payment", {})})
+                    assert captured["a"]["capture"]["status"] == "succeeded"
+
+                    plan = action("yk_refund_with_receipt", {**args, "payment_id": payment_id})
+                    preview = await call(client, "execute", {"plan": plan, "dry_run": True})
+                    assert preview["summary"]["would_require_approval"]
+                    queued = await call(client, "execute", {"plan": plan})
+                    assert queued["status"] == "approval_required" and not refunds
+
+                # The approve route must run the plan in Alice's registry, where the pack was installed.
+                approval_id = queued["approval_id"]
+                approval_route = url + f"/approvals/{approval_id}/approve"
+                running = asyncio.create_task(http.post(approval_route))
+                try:
+                    await asyncio.wait_for(refund_started.wait(), 3)
+                    duplicate = await http.post(url + "/api/execute", headers=account, json={
+                        "approval_id": approval_id, "plan": plan,
+                    })
+                    assert duplicate.status_code == 422 and "executing" in duplicate.json()["error"]
+                    assert not refunds
+                finally:
+                    release_refund.set()
+                response = (await running).raise_for_status().json()
+                assert response["approval"]["account_id"] == "alice"
+                assert response["approval"]["status"] == "executed"
+                assert refunds == [{"id": "refund-1", "payment_id": payment_id, **args}]
 
     asyncio.run(check())

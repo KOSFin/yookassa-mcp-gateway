@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections import deque
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -13,6 +13,7 @@ from uuid import uuid4
 from gateway.actions import DEFAULT_ACCOUNT_ID
 
 if TYPE_CHECKING:
+    from gateway.compiler import Tool
     from gateway.registry import ToolRegistry
     from gateway.storage import GatewayStorage
 
@@ -103,6 +104,9 @@ class GatewayMetrics:
     def __init__(self, max_events: int = 100, storage: GatewayStorage | None = None) -> None:
         self._storage = storage
         self._max_events = max_events
+        self._catalog_sizes: OrderedDict[tuple, tuple[Any, dict[str, Any]]] = OrderedDict()
+        self._schema_sizes: dict[tuple[str, str], tuple[int, int]] = {}
+        self._schema_catalog: tuple[str | None, str] | None = None
         self._global_events: deque[dict[str, Any]] = deque(maxlen=max_events)
         self._buckets: dict[str, _AccountBucket] = {}
 
@@ -173,11 +177,32 @@ class GatewayMetrics:
         self._storage.append_audit_event(event)
         self._storage.save_account_counters(clean, bucket.counters_dict())
 
+    def tool_schema_size(self, registry: ToolRegistry, tool: Tool) -> tuple[int, int]:
+        if not registry.spec_hash or tool.source == "custom":
+            return estimate_tokens(tool.input_schema)
+        generation = (registry.spec_hash, registry.upstream_signature)
+        if self._schema_catalog != generation:
+            self._schema_sizes.clear()
+            self._schema_catalog = generation
+        key = (tool.source, tool.name)
+        if key not in self._schema_sizes:
+            self._schema_sizes[key] = estimate_tokens(tool.input_schema)
+        return self._schema_sizes[key]
+
     def catalog_comparison(
         self,
         registry: ToolRegistry,
         gateway_tools_schema: list[dict[str, Any]],
     ) -> dict[str, Any]:
+        actions = registry.list_actions()
+        base_tools = registry.list_upstream() + registry.list_openapi()
+        key = (
+            registry.spec_hash, registry.upstream_signature, tuple(tool.name for tool in base_tools),
+            tuple(map(id, actions)), id(gateway_tools_schema),
+        )
+        if registry.spec_hash and key in self._catalog_sizes:
+            self._catalog_sizes.move_to_end(key)
+            return self._catalog_sizes[key][1].copy()
         catalog_tools = registry.list()
         naive_payload = [
             {
@@ -191,7 +216,7 @@ class GatewayMetrics:
         gw_bytes, gw_tokens = estimate_tokens(gateway_tools_schema)
         per_round_saved = max(0, naive_tokens - gw_tokens)
         per_round_pct = round((per_round_saved / naive_tokens) * 100, 1) if naive_tokens > 0 else 0.0
-        return {
+        comparison = {
             "catalog_tools_count": len(catalog_tools),
             "gateway_tools_count": len(gateway_tools_schema),
             "naive_bytes": naive_bytes,
@@ -201,6 +226,12 @@ class GatewayMetrics:
             "per_round_saved_tokens": per_round_saved,
             "per_round_saved_pct": per_round_pct,
         }
+        if registry.spec_hash:
+            # Keep key objects alive until eviction so an identity cannot be reused.
+            self._catalog_sizes[key] = ((actions, gateway_tools_schema), comparison)
+            if len(self._catalog_sizes) > 32:
+                self._catalog_sizes.popitem(last=False)
+        return comparison.copy()
 
     def record_search(
         self,
