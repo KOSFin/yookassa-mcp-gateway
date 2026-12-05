@@ -167,6 +167,63 @@ PACKS: tuple[ActionPack, ...] = (
             ),
         ),
     ),
+    ActionPack(
+        id="yookassa_sandbox_mcp",
+        title="ЮKassa Песочница (Official MCP)",
+        description="Сценарии поверх официального MCP ЮKassa (yk_*): создание платежа с проверкой статуса за 1 вызов и сводка платежей/возвратов.",
+        target="Official YooKassa MCP (https://mcp.yookassa.ru)",
+        actions=(
+            CustomAction(
+                name="yk_create_and_inspect_payment",
+                description="Создать платёж в песочнице ЮKassa через yk_create_payment и сразу прочитать его детали через yk_get_payment",
+                tags=("Payments", "Official MCP", "Custom"),
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "amount_value": {"type": "string", "description": "Сумма, например '10.00'"},
+                        "currency": {"type": "string", "default": "RUB", "description": "Код валюты"},
+                        "description": {"type": "string", "description": "Описание платежа"},
+                    },
+                    "required": ["amount_value", "description"],
+                    "additionalProperties": False,
+                },
+                plan={
+                    "steps": [
+                        {
+                            "id": "created",
+                            "tool": "yk_create_payment",
+                            "arguments": {
+                                "amount": {
+                                    "value": {"$input": "amount_value"},
+                                    "currency": {"$input": "currency", "default": "RUB"},
+                                },
+                                "description": {"$input": "description"},
+                            },
+                        },
+                        {
+                            "id": "payment",
+                            "tool": "yk_get_payment",
+                            "arguments": {"id": {"$ref": "created.id"}},
+                        },
+                    ],
+                    "return": ["created", "payment"],
+                },
+            ),
+            CustomAction(
+                name="yk_sandbox_overview",
+                description="Получить сводку платежей и возвратов из песочницы ЮKassa (Official MCP) за один запрос",
+                tags=("Payments", "Refunds", "Official MCP", "Custom"),
+                input_schema={"type": "object", "properties": {}, "additionalProperties": False},
+                plan={
+                    "steps": [
+                        {"id": "payments", "tool": "yk_get_payments", "arguments": {}},
+                        {"id": "refunds", "tool": "yk_get_refunds", "arguments": {}},
+                    ],
+                    "return": ["payments", "refunds"],
+                },
+            ),
+        ),
+    ),
 )
 
 PACKS_BY_ID: dict[str, ActionPack] = {pack.id: pack for pack in PACKS}

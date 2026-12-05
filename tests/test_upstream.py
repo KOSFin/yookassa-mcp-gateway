@@ -116,3 +116,113 @@ def test_upstream_mcp_unreachable_does_not_crash_gateway_startup():
                     assert "secret-token-never-leaked" not in str(health)
 
     asyncio.run(check())
+
+
+def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
+    def _create_yookassa_like_mcp():
+        mcp = FastMCP("Mock YooKassa Official MCP")
+        created_payments: list[dict[str, object]] = []
+
+        @mcp.tool
+        async def create_payment(amount: dict[str, str], description: str = "") -> dict[str, object]:
+            item = {"id": f"yk-{len(created_payments) + 1}", "amount": amount, "description": description, "status": "pending"}
+            created_payments.append(item)
+            return item
+
+        @mcp.tool
+        async def get_payment(id: str) -> dict[str, object]:
+            return next((p for p in created_payments if p["id"] == id), {"id": id, "status": "pending"})
+
+        @mcp.tool
+        async def get_payments() -> dict[str, object]:
+            return {"items": list(created_payments)}
+
+        @mcp.tool
+        async def get_refunds() -> dict[str, object]:
+            return {"items": []}
+
+        return mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True, json_response=True), created_payments
+
+    async def check():
+        demo = create_demo_api()
+        up_app, created_payments = _create_yookassa_like_mcp()
+        async with serve(demo) as api_url, serve(up_app) as up_url:
+            cfg = GatewayConfig(
+                openapi_source=api_url + "/openapi.json",
+                rest_base_url=api_url,
+                poll_interval_secs=0,
+                upstream_mcp_url=up_url + "/mcp",
+                upstream_mcp_prefix="yk_",
+                require_approval=True,
+                approval_amount_threshold=10000,
+            )
+            async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http, Client(gw_url + "/mcp") as client:
+                # 1. yookassa_sandbox_mcp pack becomes compatible and installs cleanly
+                pack_res = (await http.post(gw_url + "/packs/yookassa_sandbox_mcp/install")).raise_for_status().json()
+                assert set(pack_res["installed"]) == {"yk_create_and_inspect_payment", "yk_sandbox_overview"}
+
+                # 2. yk_sandbox_overview runs yk_get_payments + yk_get_refunds without HITL block
+                overview = await call(
+                    client,
+                    "execute",
+                    {"plan": {"steps": [{"id": "ov", "tool": "yk_sandbox_overview", "arguments": {}}], "return": ["ov"]}},
+                )
+                assert overview["ov"]["payments"] == {"items": []}
+                assert overview["ov"]["refunds"] == {"items": []}
+
+                # 3. dry_run runs yk_get_refunds (read-only), simulates yk_create_payment, sums top-level amount
+                dry = await call(
+                    client,
+                    "execute",
+                    {
+                        "dry_run": True,
+                        "plan": {
+                            "steps": [
+                                {"id": "refs", "tool": "yk_get_refunds", "arguments": {}},
+                                {
+                                    "id": "pay",
+                                    "tool": "yk_create_payment",
+                                    "arguments": {"amount": {"value": "250.00", "currency": "RUB"}, "description": "Test"},
+                                },
+                            ],
+                            "return": ["refs", "pay"],
+                        },
+                    },
+                )
+                assert dry["dry_run"] is True
+                assert dry["summary"]["read_calls_executed"] == 1
+                assert dry["summary"]["mutations_planned"] == 1
+                assert dry["summary"]["total_amount_minor"] == 25000
+                assert dry["summary"]["would_require_approval"] is True
+                assert created_payments == []
+
+                # 4. Live yk_create_payment >= threshold hits HITL approval_required
+                blocked = await call(
+                    client,
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {
+                                    "id": "pay",
+                                    "tool": "yk_create_payment",
+                                    "arguments": {"amount": {"value": "250.00", "currency": "RUB"}, "description": "Big"},
+                                }
+                            ],
+                            "return": ["pay"],
+                        }
+                    },
+                )
+                assert blocked["status"] == "approval_required"
+                assert created_payments == []
+
+                # 5. Analyst role sees yk_get_payments/yk_get_refunds + yk_sandbox_overview, NOT yk_create_payment
+                analyst_tok = (await http.post(gw_url + "/agents", json={"name": "an", "role": "analyst"})).raise_for_status().json()["token"]
+                async with Client(gw_url + "/mcp", auth=analyst_tok) as analyst_mcp:
+                    an_mcp_tools = await call(analyst_mcp, "search", {"tag": "Official MCP"})
+                    an_names = {t["name"] for t in an_mcp_tools["result"]}
+                    assert "yk_get_payments" in an_names
+                    assert "yk_get_refunds" in an_names
+                    assert "yk_create_payment" not in an_names
+
+    asyncio.run(check())

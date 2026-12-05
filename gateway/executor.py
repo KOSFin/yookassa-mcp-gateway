@@ -532,7 +532,7 @@ async def _dry_run_inner(
     _depth: int = 0,
 ) -> dict[str, JsonValue]:
     from gateway.compiler import Tool
-    from gateway.policy import RISKY_NAME_PATTERN, _extract_amount_minor_units
+    from gateway.policy import RISKY_NAME_PATTERN, _extract_amount_minor_units, is_read_only_tool
 
     if _depth > MAX_ACTION_DEPTH:
         raise ValueError(f"Custom action nesting exceeded maximum depth ({MAX_ACTION_DEPTH})")
@@ -575,7 +575,7 @@ async def _dry_run_inner(
             )
             return {sid: inner_res[sid] for sid in inner_plan.return_steps if sid in inner_res}
 
-        if tool.method in READ_ONLY_METHODS:
+        if is_read_only_tool(tool):
             err = next(Draft202012Validator(tool.input_schema).iter_errors(arguments), None)
             if err is not None:
                 raise ValueError(f"Invalid arguments at {err.json_path}: {err.validator}")

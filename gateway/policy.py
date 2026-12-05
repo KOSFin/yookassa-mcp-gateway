@@ -17,10 +17,22 @@ from pydantic import JsonValue
 from gateway.executor import Plan
 
 if TYPE_CHECKING:
+    from gateway.compiler import Tool
     from gateway.registry import ToolRegistry
     from gateway.storage import GatewayStorage
 
 RISKY_NAME_PATTERN = re.compile(r"(refund|cancel|payout|delete|deactivate)", re.IGNORECASE)
+_READ_ONLY_HTTP_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_READ_ONLY_MCP_NAME = re.compile(r"^(?:(?:yk|mcp|yookassa)_)?(?:get|list|search|find|fetch)_", re.IGNORECASE)
+
+
+def is_read_only_tool(tool: Tool) -> bool:
+    """Return True for safe read-only HTTP verbs and read-only Official MCP tools (e.g. yk_get_payments)."""
+    if tool.method in _READ_ONLY_HTTP_METHODS:
+        return True
+    if tool.method == "MCP" and _READ_ONLY_MCP_NAME.match(tool.name):
+        return True
+    return False
 
 
 def _utc_now_iso() -> str:
@@ -34,9 +46,13 @@ def canonical_plan_hash(plan_dict: dict[str, Any]) -> str:
 
 def _extract_amount_minor_units(arguments: dict[str, Any]) -> int | None:
     body = arguments.get("body")
-    if not isinstance(body, dict) or "amount" not in body:
+    amount: Any = None
+    if isinstance(body, dict) and "amount" in body:
+        amount = body["amount"]
+    elif "amount" in arguments:
+        amount = arguments["amount"]
+    else:
         return None
-    amount = body["amount"]
     if isinstance(amount, (int, float)) and not isinstance(amount, bool):
         return int(round(amount))
     if isinstance(amount, dict) and "value" in amount:
@@ -89,7 +105,9 @@ class ApprovalPolicy:
                 findings.append(
                     RiskFinding(step_label, step.tool, "Удаляющая HTTP-операция (DELETE)")
                 )
-            elif RISKY_NAME_PATTERN.search(tool.name) or RISKY_NAME_PATTERN.search(tool.path):
+            elif not is_read_only_tool(tool) and (
+                RISKY_NAME_PATTERN.search(tool.name) or RISKY_NAME_PATTERN.search(tool.path)
+            ):
                 findings.append(
                     RiskFinding(step_label, step.tool, f"Финансово-рискованная операция ({tool.name})")
                 )

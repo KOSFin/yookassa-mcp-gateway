@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 from gateway.executor import Plan
-from gateway.policy import _extract_amount_minor_units
+from gateway.policy import _extract_amount_minor_units, is_read_only_tool
 
 if TYPE_CHECKING:
     from gateway.compiler import Tool
@@ -279,6 +279,14 @@ def tool_allowed_for_role(
                 return False, f"Внутри кастомного действия {tool.name}: {reason}"
         return True, None
 
+    if tool.method == "MCP" and role.name == "analyst":
+        if is_read_only_tool(tool):
+            blocked_hit = set(tool.tags) & role.blocked_tags
+            if blocked_hit:
+                return False, f"Тег {', '.join(sorted(blocked_hit))} запрещён для роли '{role.name}'"
+            return True, None
+        return False, f"Мутирующая MCP-операция {tool.name} запрещена для роли '{role.name}'"
+
     if tool.method not in role.allowed_methods:
         return False, f"HTTP-метод {tool.method} запрещён для роли '{role.name}'"
     blocked_hit = set(tool.tags) & role.blocked_tags
@@ -306,7 +314,7 @@ def check_plan_scope(
         if not ok:
             raise ValueError(f"Доступ запрещён для роли '{role.name}' на шаге {step.id}: {reason}")
 
-        if role.max_amount_minor is not None and tool.method not in {"GET", "HEAD", "OPTIONS"}:
+        if role.max_amount_minor is not None and not is_read_only_tool(tool):
             amt = _extract_amount_minor_units(step.arguments)
             if amt is not None and amt > role.max_amount_minor:
                 raise ValueError(
