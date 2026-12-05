@@ -124,7 +124,8 @@ def create_gateway(
         Use the selected tool's input_schema for arguments. Supports:
         - {"$ref":"step.field"} (optional "default") to reference earlier step results
         - {"$template":"text {step.field}"} or "{@item.field}" for string formatting
-        - "for_each":{"$ref":"step.items"} with {"$item":"field"} (or "" for scalar)
+        - Batch loop (`for_each` is a property on the step, NEVER a tool name):
+          {"id":"r","tool":"get_receipt","for_each":{"$ref":"payments"},"arguments":{"receipt_id":{"$item":"receipt_id"}}}
         - "when":{"ref":"step.status","eq":"pending"} (eq, neq, in, exists)
         - "on_error":"stop" (default) or "continue" on the plan or individual step.
         """

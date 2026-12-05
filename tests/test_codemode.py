@@ -56,16 +56,17 @@ def test_codemode_queries_metadata_and_enforces_sandbox_limits():
         ):
             registry = _sample_registry(http)
 
-            # Query by tags, method, path, and schema
+            # Query by tags, method, path, required_args, source, and schema
             by_tag = await search_catalog(
-                '[{"name": t["name"], "method": t["method"], "path": t["path"]} '
+                '[{"name": t["name"], "method": t["method"], "path": t["path"], '
+                '"required_args": t["required_args"], "source": t["source"]} '
                 'for t in tools if "Payments" in t["tags"]]',
                 registry,
                 monty,
             )
             assert by_tag == [
-                {"name": "create_payment", "method": "POST", "path": "/payments"},
-                {"name": "list_payments", "method": "GET", "path": "/payments"},
+                {"name": "create_payment", "method": "POST", "path": "/payments", "required_args": ["body"], "source": "openapi"},
+                {"name": "list_payments", "method": "GET", "path": "/payments", "required_args": [], "source": "openapi"},
             ]
 
             schema = await search_catalog(
@@ -111,6 +112,8 @@ def test_filter_catalog_regex_metadata_and_size_guard():
             # Empty filter lists all summaries without schemas
             all_tools = filter_catalog(registry)
             assert [t["name"] for t in all_tools] == ["create_payment", "list_payments", "get_receipt"]
+            assert all_tools[0]["source"] == "openapi"
+            assert all_tools[0]["required_args"] == ["body"]
             assert "input_schema" not in all_tools[0]
 
             # Regex query

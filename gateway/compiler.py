@@ -62,6 +62,7 @@ class Tool:
     response_schema: dict[str, Any] | bool | None
     summary: str = ""
     tags: tuple[str, ...] = ()
+    source: str = "openapi"
 
 
 @dataclass(frozen=True)

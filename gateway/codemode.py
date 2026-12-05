@@ -59,6 +59,7 @@ def filter_catalog(
             "tags": list(tool.tags),
             "description": tool.description,
             "required_args": list(tool.input_schema.get("required", [])),
+            "source": tool.source,
         }
         if include_schemas:
             entry["input_schema"] = tool.input_schema
@@ -85,6 +86,8 @@ async def search_catalog(code: str, registry: ToolRegistry, monty: AsyncMonty) -
             "method": tool.method,
             "path": tool.path,
             "tags": list(tool.tags),
+            "required_args": list(tool.input_schema.get("required", [])),
+            "source": tool.source,
             "input_schema": tool.input_schema,
             "response_schema": tool.response_schema,
         }
