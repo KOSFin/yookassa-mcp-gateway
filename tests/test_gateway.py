@@ -54,7 +54,7 @@ def test_streamable_http_plan_health_catalog_and_manual_reload():
         ):
             _ = gw
             async with Client(gateway + "/mcp") as client, httpx.AsyncClient() as http:
-                assert {tool.name for tool in await client.list_tools()} == {"search", "execute"}
+                assert {tool.name for tool in await client.list_tools()} == {"search", "execute", "save_action"}
 
                 health = (await http.get(gateway + "/health")).raise_for_status().json()
                 assert health["status"] == "ok"
@@ -410,7 +410,7 @@ def test_agent_with_mock_chat_completions():
         rounds += 1
         body = json.loads(request.content)
         assert request.url.path == "/v1/chat/completions"
-        assert {tool["function"]["name"] for tool in body["tools"]} == {"search", "execute"}
+        assert {tool["function"]["name"] for tool in body["tools"]} == {"search", "execute", "save_action"}
         message = {"role": "assistant", "content": None}
         if rounds == 1:
             name, args = (
@@ -550,3 +550,122 @@ def test_agent_verbose_logging(capsys):
     captured = capsys.readouterr()
     assert "[round 1] call search" in captured.err
     assert "[round 2] final answer" in captured.err
+
+
+def test_custom_actions_persistence_cross_agent_discovery_and_skill_endpoint(tmp_path):
+    actions_dir = str(tmp_path / "actions")
+
+    async def check():
+        demo = create_demo_api()
+        async with serve(demo) as url:
+            # 1. Agent #1 connects, creates a reusable custom action, and verifies /skill
+            async with serve(
+                create_gateway(
+                    url + "/openapi.json",
+                    url,
+                    poll_interval_secs=0,
+                    custom_actions_dir=actions_dir,
+                )
+            ) as gateway1:
+                async with Client(gateway1 + "/mcp") as client1, httpx.AsyncClient() as http:
+                    saved = await call(
+                        client1,
+                        "save_action",
+                        {
+                            "name": "payment_with_receipt",
+                            "description": "Получить платёж и его чек по payment_id",
+                            "tags": ["Payments", "Receipts"],
+                            "input_schema": {
+                                "type": "object",
+                                "properties": {"payment_id": {"type": "string"}},
+                                "required": ["payment_id"],
+                                "additionalProperties": False,
+                            },
+                            "plan": {
+                                "steps": [
+                                    {
+                                        "id": "p",
+                                        "tool": "get_payment",
+                                        "arguments": {"payment_id": {"$input": "payment_id"}},
+                                    },
+                                    {
+                                        "id": "r",
+                                        "tool": "get_receipt",
+                                        "arguments": {"receipt_id": {"$ref": "p.receipt_id"}},
+                                    },
+                                ],
+                                "return": ["p", "r"],
+                            },
+                        },
+                    )
+                    assert saved["saved"] is True
+                    assert saved["name"] == "payment_with_receipt"
+                    assert saved["source"] == "custom"
+                    assert "Custom" in saved["tags"]
+
+                    # Verify HTTP /skill and MCP resource gateway://skill
+                    skill_resp = (await http.get(gateway1 + "/skill")).raise_for_status()
+                    assert "yookassa-mcp-gateway" in skill_resp.text
+                    resources = await client1.read_resource("gateway://skill")
+                    assert any("yookassa-mcp-gateway" in r.text for r in resources)
+
+            # 2. Gateway restarts; Agent #2 connects fresh and discovers the persisted action
+            async with serve(
+                create_gateway(
+                    url + "/openapi.json",
+                    url,
+                    poll_interval_secs=0,
+                    custom_actions_dir=actions_dir,
+                )
+            ) as gateway2:
+                async with Client(gateway2 + "/mcp") as client2, httpx.AsyncClient() as http:
+                    # Discover via structured search AND Monty Code Mode
+                    found_filter = await call(client2, "search", {"tag": "Custom"})
+                    assert [t["name"] for t in found_filter["result"]] == ["payment_with_receipt"]
+                    assert found_filter["result"][0]["source"] == "custom"
+
+                    found_code = await call(
+                        client2,
+                        "search",
+                        {"code": '[t["name"] for t in tools if t["source"] == "custom"]'},
+                    )
+                    assert found_code["result"] == ["payment_with_receipt"]
+
+                    # Invoke custom action via execute()
+                    res = await call(
+                        client2,
+                        "execute",
+                        {
+                            "plan": {
+                                "steps": [
+                                    {
+                                        "id": "out",
+                                        "tool": "payment_with_receipt",
+                                        "arguments": {"payment_id": "demo-2"},
+                                    }
+                                ],
+                                "return": ["out"],
+                            }
+                        },
+                    )
+                    assert res["out"]["p"]["id"] == "demo-2"
+                    assert res["out"]["r"]["id"] == "receipt-2"
+                    assert res["out"]["r"]["amount"] == 4900
+
+                    # Custom action survives OpenAPI reload
+                    (await http.post(gateway2 + "/reload")).raise_for_status()
+                    health = (await http.get(gateway2 + "/health")).raise_for_status().json()
+                    assert health["custom_actions"] == 1
+                    assert health["openapi_tools"] == 7
+                    assert health["tools"] == 8
+
+                    # /actions and DELETE /actions/{name}
+                    actions_list = (await http.get(gateway2 + "/actions")).raise_for_status().json()
+                    assert actions_list["count"] == 1
+                    assert actions_list["actions"][0]["name"] == "payment_with_receipt"
+
+                    (await http.delete(gateway2 + "/actions/payment_with_receipt")).raise_for_status()
+                    assert (await http.get(gateway2 + "/actions")).json()["count"] == 0
+                    assert (await call(client2, "search", {"tag": "Custom"}))["result"] == []
+
+    asyncio.run(check())

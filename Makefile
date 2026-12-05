@@ -2,7 +2,7 @@ PYTHON ?= .venv/bin/python
 PYTEST ?= .venv/bin/pytest
 UVICORN ?= .venv/bin/uvicorn
 
-.PHONY: test demo run-mock run-gateway run-yookassa health catalog reload
+.PHONY: test demo run-mock run-gateway run-yookassa health catalog actions skill reload
 
 test:
 	$(PYTEST) -v
@@ -24,6 +24,12 @@ health:
 
 catalog:
 	curl -fsS http://127.0.0.1:8000/catalog | $(PYTHON) -m json.tool
+
+actions:
+	curl -fsS http://127.0.0.1:8000/actions | $(PYTHON) -m json.tool
+
+skill:
+	curl -fsS http://127.0.0.1:8000/skill
 
 reload:
 	curl -fsS -X POST http://127.0.0.1:8000/reload | $(PYTHON) -m json.tool

@@ -57,7 +57,7 @@ async def run_demo() -> None:
         catalog = (await http.get(f"{gw_url}/catalog")).raise_for_status().json()
         print("Внешние MCP-инструменты:", mcp_tools)
         print(f"Операций во внутреннем каталоге (/catalog): {catalog['count']}")
-        assert mcp_tools == ["search", "execute"]
+        assert mcp_tools == ["search", "execute", "save_action"]
         assert catalog["count"] == 7
 
         # 2. Code Mode search in Monty
@@ -200,7 +200,72 @@ async def run_demo() -> None:
             assert len(yoo_comp.tools) == 36
             assert yoo_comp.skipped == {}
 
-    print("\nВсе 6 сценариев демонстрации выполнены успешно.")
+        # 7. Cross-agent custom merchant action (save_action -> search -> execute) & downloadable skill
+        _banner("7. Кастомное действие продавца (save_action -> search -> execute) и /skill")
+        saved_action = (
+            await mcp.call_tool(
+                "save_action",
+                {
+                    "name": "payment_with_receipt",
+                    "description": "Получить платёж и его чек по payment_id за один вызов",
+                    "tags": ["Payments", "Receipts"],
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {"payment_id": {"type": "string"}},
+                        "required": ["payment_id"],
+                        "additionalProperties": False,
+                    },
+                    "plan": {
+                        "steps": [
+                            {
+                                "id": "p",
+                                "tool": "get_payment",
+                                "arguments": {"payment_id": {"$input": "payment_id"}},
+                            },
+                            {
+                                "id": "r",
+                                "tool": "get_receipt",
+                                "arguments": {"receipt_id": {"$ref": "p.receipt_id"}},
+                            },
+                        ],
+                        "return": ["p", "r"],
+                    },
+                },
+            )
+        ).structured_content
+        print("Агент #1 сохранил действие:", json.dumps(saved_action, ensure_ascii=False))
+
+        discovered_custom = (
+            await mcp.call_tool("search", {"tag": "Custom"})
+        ).structured_content["result"]
+        print("Агент #2 нашёл в пуле:", [t["name"] for t in discovered_custom])
+        assert [t["name"] for t in discovered_custom] == ["payment_with_receipt"]
+
+        custom_out = (
+            await mcp.call_tool(
+                "execute",
+                {
+                    "plan": {
+                        "steps": [
+                            {
+                                "id": "res",
+                                "tool": "payment_with_receipt",
+                                "arguments": {"payment_id": "demo-2"},
+                            }
+                        ],
+                        "return": ["res"],
+                    }
+                },
+            )
+        ).structured_content["res"]
+        print("Результат вызова payment_with_receipt(demo-2):", json.dumps(custom_out, ensure_ascii=False))
+        assert custom_out["r"]["id"] == "receipt-2"
+
+        skill_md = (await http.get(f"{gw_url}/skill")).raise_for_status().text
+        assert "yookassa-mcp-gateway" in skill_md
+        print(f"Скачиваемый Skill (/skill): {len(skill_md)} байт")
+
+    print("\nВсе 7 сценариев демонстрации выполнены успешно.")
 
 
 if __name__ == "__main__":

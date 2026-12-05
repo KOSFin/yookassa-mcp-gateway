@@ -1,10 +1,11 @@
-"""Streamable HTTP MCP gateway with automatic OpenAPI watching and manual reload."""
+"""Streamable HTTP MCP gateway with automatic OpenAPI watching, custom actions, and merchant skill."""
 
 import asyncio
 import contextlib
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import httpx
 import yaml
@@ -14,8 +15,9 @@ from jsonschema.exceptions import SchemaError
 from pydantic import JsonValue
 from pydantic_monty import AsyncMonty
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 
+from gateway.actions import ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
 from gateway.executor import Plan, execute_plan
@@ -23,6 +25,11 @@ from gateway.registry import ToolRegistry
 from gateway.watcher import CatalogManager
 
 LOGGER = logging.getLogger(__name__)
+SKILL_PATH = Path(__file__).resolve().parents[1] / "skills" / "yookassa-mcp-gateway" / "SKILL.md"
+
+
+def _read_skill_markdown() -> str:
+    return SKILL_PATH.read_text(encoding="utf-8")
 
 
 def create_gateway(
@@ -31,6 +38,7 @@ def create_gateway(
     *,
     config: GatewayConfig | None = None,
     poll_interval_secs: float | None = None,
+    custom_actions_dir: str | None = None,
 ):
     base_cfg = config or GatewayConfig.from_env()
     cfg = replace(
@@ -40,11 +48,14 @@ def create_gateway(
         poll_interval_secs=(
             poll_interval_secs if poll_interval_secs is not None else base_cfg.poll_interval_secs
         ),
+        custom_actions_dir=(
+            custom_actions_dir if custom_actions_dir is not None else base_cfg.custom_actions_dir
+        ),
     )
 
     @asynccontextmanager
     async def lifespan(_: FastMCP):
-        nonlocal http, registry, monty, manager
+        nonlocal http, registry, monty, manager, store
         watch_task: asyncio.Task | None = None
         async with (
             httpx.AsyncClient(timeout=cfg.http_timeout_secs, trust_env=False) as http,
@@ -63,6 +74,19 @@ def create_gateway(
             )
             report = await manager.reload(force=True)
             LOGGER.info("Catalog loaded: %s", report)
+
+            store = ActionStore(cfg.custom_actions_dir) if cfg.custom_actions_dir else None
+            if store is not None:
+                loaded_actions = 0
+                for action in store.load_all():
+                    try:
+                        registry.register_action(action)
+                        loaded_actions += 1
+                    except ValueError as exc:
+                        LOGGER.warning("Skipping invalid persisted custom action %s: %s", action.name, exc)
+                if loaded_actions:
+                    LOGGER.info("Loaded %d custom actions from %s", loaded_actions, cfg.custom_actions_dir)
+
             if cfg.poll_interval_secs > 0:
                 watch_task = asyncio.create_task(manager.watch_loop())
             try:
@@ -77,6 +101,7 @@ def create_gateway(
     registry: ToolRegistry
     monty: AsyncMonty
     manager: CatalogManager
+    store: ActionStore | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
 
     @mcp.tool
@@ -88,10 +113,10 @@ def create_gateway(
         include_schemas: bool = False,
         code: str | None = None,
     ) -> dict[str, JsonValue]:
-        """Discover REST operations in the catalog. Two modes (do not combine both):
+        """Discover REST operations and saved custom actions in the catalog. Two modes (do not combine both):
         1. Structured/regex filter (recommended for fast lookup):
            - search(query="payment|receipt") — regex search over name, path, tags, description (or search() to list all)
-           - search(tag="Payments", method="GET") — filter by OpenAPI tag or HTTP method
+           - search(tag="Payments", method="GET") or search(tag="Custom") — filter by tag or HTTP method
            - search(names=["get_payment", "get_receipt"], include_schemas=True) — get full input/response schemas
         2. Code Mode (Python in Monty sandbox over `tools` list):
            - search(code='[t["name"] for t in tools if "Payments" in t["tags"]]')
@@ -121,7 +146,7 @@ def create_gateway(
     async def execute(plan: Plan) -> dict[str, JsonValue]:
         """Run a declarative REST action plan:
         {"steps":[{"id":"p","tool":"discovered_name","arguments":{}}],"return":["p"]}.
-        Use the selected tool's input_schema for arguments. Supports:
+        Works with both OpenAPI REST tools and saved custom actions. Supports:
         - {"$ref":"step.field"} (optional "default") to reference earlier step results
         - {"$template":"text {step.field}"} or "{@item.field}" for string formatting
         - Batch loop (`for_each` is a property on the step, NEVER a tool name):
@@ -134,6 +159,54 @@ def create_gateway(
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
+    @mcp.tool
+    async def save_action(
+        name: str,
+        description: str,
+        input_schema: dict[str, JsonValue],
+        plan: dict[str, JsonValue],
+        tags: list[str] | None = None,
+    ) -> dict[str, JsonValue]:
+        """Create and persist a reusable custom merchant action composed of existing tools.
+        Once saved, any connected agent can discover it via search() and run it via execute().
+        Inside `plan` arguments, use {"$input":"param"} or {"$template":"{@input.param}"}
+        to inject parameters defined in `input_schema.properties`.
+        """
+        try:
+            clean_tags = tuple(dict.fromkeys([*(tags or []), "Custom"]))
+            action = CustomAction(
+                name=name,
+                description=description,
+                tags=clean_tags,
+                input_schema=dict(input_schema),
+                plan=dict(plan),
+            )
+            tool = registry.register_action(action)
+            if store is not None:
+                store.save(action)
+            return {
+                "saved": True,
+                "name": tool.name,
+                "source": tool.source,
+                "tags": list(tool.tags),
+                "required_args": list(tool.input_schema.get("required", [])),
+            }
+        except ValueError as exc:
+            raise ToolError(str(exc)) from None
+
+    @mcp.resource("gateway://skill", mime_type="text/markdown")
+    def merchant_skill_resource() -> str:
+        """Downloadable Agent Skill guide for working with this gateway."""
+        return _read_skill_markdown()
+
+    @mcp.custom_route("/skill", methods=["GET"])
+    async def skill(_: Request) -> PlainTextResponse:
+        return PlainTextResponse(
+            _read_skill_markdown(),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": 'inline; filename="SKILL.md"'},
+        )
+
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_: Request) -> JSONResponse:
         return JSONResponse(manager.status())
@@ -141,6 +214,23 @@ def create_gateway(
     @mcp.custom_route("/catalog", methods=["GET"])
     async def catalog(_: Request) -> JSONResponse:
         return JSONResponse(manager.catalog_view())
+
+    @mcp.custom_route("/actions", methods=["GET"])
+    async def list_actions(_: Request) -> JSONResponse:
+        actions = [action.to_dict() for action in registry.list_actions()]
+        return JSONResponse({"actions": actions, "count": len(actions)})
+
+    @mcp.custom_route("/actions/{name}", methods=["DELETE"])
+    async def delete_action(request: Request) -> JSONResponse:
+        name = request.path_params["name"]
+        try:
+            removed_mem = registry.remove_action(name)
+            removed_disk = store.delete(name) if store is not None else False
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if not (removed_mem or removed_disk):
+            return JSONResponse({"error": f"Unknown custom action: {name}"}, status_code=404)
+        return JSONResponse({"deleted": name})
 
     @mcp.custom_route("/reload", methods=["POST"])
     async def reload(_: Request) -> JSONResponse:
