@@ -1,0 +1,54 @@
+# In Dokploy Domains, map the domain root (/) to gateway on container port 8000.
+services:
+  gateway:
+    build: .
+    expose: ["8000"]
+    environment:
+      DATA_DIR: /data
+      CUSTOM_ACTIONS_DIR: /data/custom_actions
+      DEMO_MODE: ${DEMO_MODE:-true}
+      OPENAPI_SOURCE: ${OPENAPI_SOURCE:-/app/specs/yookassa.yaml}
+      REST_BASE_URL: ${REST_BASE_URL:-https://api.yookassa.ru/v3}
+      OPENAPI_POLL_INTERVAL: ${OPENAPI_POLL_INTERVAL:-5.0}
+      HTTP_TIMEOUT_SECS: ${HTTP_TIMEOUT_SECS:-10.0}
+      REST_BASIC_AUTH_USER: ${REST_BASIC_AUTH_USER:-}
+      REST_BASIC_AUTH_PASSWORD: ${REST_BASIC_AUTH_PASSWORD:-}
+      REST_BEARER_TOKEN: ${REST_BEARER_TOKEN:-}
+      UPSTREAM_MCP_URL: ${UPSTREAM_MCP_URL:-https://mcp.yookassa.ru/hackathon}
+      UPSTREAM_MCP_PREFIX: ${UPSTREAM_MCP_PREFIX:-yk_}
+      UPSTREAM_MCP_TOKEN: ${UPSTREAM_MCP_TOKEN:-}
+      REQUIRE_APPROVAL: ${REQUIRE_APPROVAL:-false}
+      APPROVAL_AMOUNT_THRESHOLD: ${APPROVAL_AMOUNT_THRESHOLD:-10000}
+      AGENT_TOKENS: ${AGENT_TOKENS:-}
+      ADMIN_API_KEY: ${ADMIN_API_KEY:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      WEBHOOK_ALLOWED_CIDRS: ${WEBHOOK_ALLOWED_CIDRS:-}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
+      RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-120}
+      DEDUP_WINDOW_SECS: ${DEDUP_WINDOW_SECS:-30}
+      MAX_RESPONSE_BYTES: ${MAX_RESPONSE_BYTES:-262144}
+      MONTY_MAX_PROCESSES: ${MONTY_MAX_PROCESSES:-2}
+    volumes:
+      - gateway_data:/data
+    networks:
+      - dokploy-network
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/appuser/.cache
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 15s
+      retries: 4
+
+volumes:
+  gateway_data:
+
+networks:
+  dokploy-network:
+    external: true
