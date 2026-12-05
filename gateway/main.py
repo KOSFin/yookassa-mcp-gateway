@@ -21,7 +21,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 from gateway.actions import ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
-from gateway.executor import Plan, execute_plan_with_stats
+from gateway.executor import Plan, dry_run_plan, execute_plan_with_stats
 from gateway.metrics import GatewayMetrics, estimate_tokens
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
@@ -239,10 +239,41 @@ def create_gateway(
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
-    async def _run_execute(plan: Plan, approval_id: str | None = None) -> dict[str, JsonValue]:
+    async def _run_execute(
+        plan: Plan,
+        approval_id: str | None = None,
+        *,
+        dry_run: bool = False,
+    ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
         gw_schema = await _gateway_tools_schema()
         plan_dict = plan.model_dump(by_alias=True)
+        if dry_run:
+            try:
+                report, read_calls = await dry_run_plan(plan, registry, policy=policy)
+                metrics.record_execute(
+                    plan_dict,
+                    report,
+                    rest_calls=read_calls,
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                    status="dry_run",
+                    registry=registry,
+                    gateway_tools_schema=gw_schema,
+                )
+                return report
+            except ValueError as exc:
+                metrics.record_execute(
+                    plan_dict,
+                    None,
+                    rest_calls=0,
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                    status="error",
+                    registry=registry,
+                    gateway_tools_schema=gw_schema,
+                    error=str(exc),
+                )
+                raise
+
         approved_item = None
         if policy.enabled:
             if approval_id is not None:
@@ -296,7 +327,11 @@ def create_gateway(
             raise
 
     @mcp.tool
-    async def execute(plan: Plan, approval_id: str | None = None) -> dict[str, JsonValue]:
+    async def execute(
+        plan: Plan,
+        approval_id: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, JsonValue]:
         """Run a declarative REST action plan:
         {"steps":[{"id":"p","tool":"discovered_name","arguments":{}}],"return":["p"]}.
         Works with both OpenAPI REST tools and saved custom actions. Supports:
@@ -306,11 +341,14 @@ def create_gateway(
           {"id":"r","tool":"get_receipt","for_each":{"$ref":"payments"},"arguments":{"receipt_id":{"$item":"receipt_id"}}}
         - "when":{"ref":"step.status","eq":"pending"} (eq, neq, in, exists)
         - "on_error":"stop" (default) or "continue" on the plan or individual step.
+        Pass `dry_run=true` before risky or batch operations to execute read-only GET steps,
+        simulate mutations without changing state, and receive a full impact summary
+        (affected IDs, planned mutations, total amount, and risk flags).
         If Human-in-the-Loop approval is enabled and the plan is risky, returns
         {"status":"approval_required","approval_id":...} until approved.
         """
         try:
-            return await _run_execute(plan, approval_id=approval_id)
+            return await _run_execute(plan, approval_id=approval_id, dry_run=dry_run)
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
@@ -418,7 +456,11 @@ def create_gateway(
             approval_id = body.get("approval_id")
             if approval_id is not None and not isinstance(approval_id, str):
                 raise ValueError("approval_id must be a string")
-            res = await _run_execute(plan_obj, approval_id=approval_id)
+            res = await _run_execute(
+                plan_obj,
+                approval_id=approval_id,
+                dry_run=bool(body.get("dry_run", False)),
+            )
             return JSONResponse(res)
         except (ValidationError, ValueError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)

@@ -6,15 +6,19 @@ import json
 import re
 from typing import TYPE_CHECKING, Annotated, Any, Iterator, Literal
 
+from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationInfo, field_validator, model_validator
 
 if TYPE_CHECKING:
+    from gateway.policy import ApprovalPolicy
     from gateway.registry import ToolRegistry
 
 MAX_STEPS = 50
 MAX_FOREACH_ITEMS = 50
 MAX_TOTAL_CALLS = 100
 MAX_ACTION_DEPTH = 4
+READ_ONLY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_SIMULATED_PREFIX = "<simulated:"
 
 StepID = Annotated[str, Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$")]
 _TEMPLATE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
@@ -427,3 +431,357 @@ async def execute_plan(
         _call_budget=_call_budget,
     )
     return result
+
+
+def _contains_simulated(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.startswith(_SIMULATED_PREFIX)
+    if isinstance(value, list):
+        return any(_contains_simulated(item) for item in value)
+    if isinstance(value, dict):
+        return any(_contains_simulated(item) for item in value.values())
+    return False
+
+
+def _extract_affected_ids(arguments: dict[str, Any]) -> list[str]:
+    found: list[str] = []
+
+    def scan(obj: dict[str, Any]) -> None:
+        for key, val in obj.items():
+            if key == "id" or key.endswith("_id"):
+                if isinstance(val, (str, int)) and not isinstance(val, bool):
+                    sval = str(val)
+                    if not sval.startswith(_SIMULATED_PREFIX) and sval not in found:
+                        found.append(sval)
+            elif key.endswith("_ids") and isinstance(val, list):
+                for item in val:
+                    if isinstance(item, (str, int)) and not isinstance(item, bool):
+                        sval = str(item)
+                        if not sval.startswith(_SIMULATED_PREFIX) and sval not in found:
+                            found.append(sval)
+
+    scan(arguments)
+    body = arguments.get("body")
+    if isinstance(body, dict):
+        scan(body)
+    return found
+
+
+def _extract_step_dependencies(step: Step) -> list[str]:
+    deps: list[str] = []
+
+    def add(name: str) -> None:
+        if name not in deps:
+            deps.append(name)
+
+    if step.when is not None:
+        add(step.when.ref.split(".")[0])
+    if step.for_each is not None:
+        add(step.for_each.ref.split(".")[0])
+    for kind, payload in _walk_expressions(step.arguments):
+        if kind == "ref":
+            add(payload[0])
+        elif kind == "template":
+            for ph_kind, ph_val in _parse_template_placeholders(payload):
+                if ph_kind == "step":
+                    add(ph_val.split(".")[0])
+    return deps
+
+
+def _simulate_mutation_response(step_id: str, arguments: dict[str, Any]) -> dict[str, JsonValue]:
+    sim: dict[str, JsonValue] = {
+        "_dry_run": True,
+        "id": f"{_SIMULATED_PREFIX}{step_id}.id>",
+        "receipt_id": f"{_SIMULATED_PREFIX}{step_id}.receipt_id>",
+        "payment_id": f"{_SIMULATED_PREFIX}{step_id}.payment_id>",
+        "status": "simulated",
+    }
+    body = arguments.get("body")
+    if isinstance(body, dict):
+        for k, v in body.items():
+            if isinstance(v, (str, int, float, bool)) or v is None:
+                sim[k] = v
+    for k, v in arguments.items():
+        if k != "body" and (isinstance(v, (str, int, float, bool)) or v is None):
+            sim[k] = v
+    return sim
+
+
+def _format_resolved_path(path_template: str, arguments: dict[str, Any]) -> str:
+    def repl(match: re.Match[str]) -> str:
+        key = match.group(1)
+        if key in arguments:
+            return str(arguments[key])
+        return match.group(0)
+
+    return re.sub(r"\{([^{}]+)\}", repl, path_template)
+
+
+async def _dry_run_inner(
+    plan: Plan,
+    registry: ToolRegistry,
+    *,
+    amount_threshold: int,
+    planned_mutations: list[dict[str, Any]],
+    step_trace: list[dict[str, Any]],
+    affected_ids: set[str],
+    counters: dict[str, int],
+    budget: list[int],
+    action_inputs: dict[str, JsonValue] | None = None,
+    prefix: str = "",
+    _depth: int = 0,
+) -> dict[str, JsonValue]:
+    from gateway.compiler import Tool
+    from gateway.policy import RISKY_NAME_PATTERN, _extract_amount_minor_units
+
+    if _depth > MAX_ACTION_DEPTH:
+        raise ValueError(f"Custom action nesting exceeded maximum depth ({MAX_ACTION_DEPTH})")
+
+    registry = registry.snapshot()
+    for step in plan.steps:
+        registry.get(step.tool)
+
+    custom_actions = {a.name: a for a in registry.list_actions()}
+    results: dict[str, JsonValue] = {}
+
+    async def run_one(
+        step: Step,
+        step_id_label: str,
+        step_deps: list[str],
+        arguments: dict[str, JsonValue],
+    ) -> JsonValue:
+        effective_on_error = step.on_error or plan.on_error
+        tool: Tool = registry.get(step.tool)
+
+        if step.tool in custom_actions:
+            action = custom_actions[step.tool]
+            err = next(Draft202012Validator(action.input_schema).iter_errors(arguments), None)
+            if err is not None:
+                raise ValueError(f"Invalid arguments at {err.json_path}: {err.validator}")
+            input_keys = set((action.input_schema.get("properties") or {}).keys())
+            inner_plan = Plan.model_validate(action.plan, context={"input_keys": input_keys})
+            inner_res = await _dry_run_inner(
+                inner_plan,
+                registry,
+                amount_threshold=amount_threshold,
+                planned_mutations=planned_mutations,
+                step_trace=step_trace,
+                affected_ids=affected_ids,
+                counters=counters,
+                budget=budget,
+                action_inputs=arguments,
+                prefix=f"{step_id_label}.",
+                _depth=_depth + 1,
+            )
+            return {sid: inner_res[sid] for sid in inner_plan.return_steps if sid in inner_res}
+
+        if tool.method in READ_ONLY_METHODS:
+            err = next(Draft202012Validator(tool.input_schema).iter_errors(arguments), None)
+            if err is not None:
+                raise ValueError(f"Invalid arguments at {err.json_path}: {err.validator}")
+            if _contains_simulated(arguments):
+                step_trace.append(
+                    {
+                        "step_id": step_id_label,
+                        "tool": step.tool,
+                        "action": "simulated_dependent_read",
+                        "method": tool.method,
+                        "path": _format_resolved_path(tool.path, arguments),
+                        "depends_on": step_deps,
+                    }
+                )
+                return _simulate_mutation_response(step_id_label, arguments)
+            budget[0] += 1
+            if budget[0] > MAX_TOTAL_CALLS:
+                raise ValueError(f"Plan exceeded maximum call budget ({MAX_TOTAL_CALLS})")
+            counters["read_calls"] += 1
+            try:
+                res = await registry.call(step.tool, arguments, _depth=_depth, _call_budget=budget)
+                step_trace.append(
+                    {
+                        "step_id": step_id_label,
+                        "tool": step.tool,
+                        "action": "executed_read",
+                        "method": tool.method,
+                        "path": _format_resolved_path(tool.path, arguments),
+                        "depends_on": step_deps,
+                    }
+                )
+                return res
+            except ValueError as exc:
+                if effective_on_error == "continue":
+                    step_trace.append(
+                        {
+                            "step_id": step_id_label,
+                            "tool": step.tool,
+                            "action": "read_error_continued",
+                            "error": str(exc),
+                        }
+                    )
+                    return {"error": str(exc)}
+                raise
+
+        # Mutating operation (OpenAPI POST/PUT/PATCH/DELETE or Upstream MCP): validate, never send!
+        err = next(Draft202012Validator(tool.input_schema).iter_errors(arguments), None)
+        if err is not None:
+            raise ValueError(f"Invalid arguments at {err.json_path}: {err.validator}")
+        budget[0] += 1
+        if budget[0] > MAX_TOTAL_CALLS:
+            raise ValueError(f"Plan exceeded maximum call budget ({MAX_TOTAL_CALLS})")
+
+        resolved_path = _format_resolved_path(tool.path, arguments)
+        step_ids = _extract_affected_ids(arguments)
+        affected_ids.update(step_ids)
+
+        risk_reasons: list[str] = []
+        if tool.method == "DELETE":
+            risk_reasons.append("Удаляющая HTTP-операция (DELETE)")
+        elif RISKY_NAME_PATTERN.search(tool.name) or RISKY_NAME_PATTERN.search(tool.path):
+            risk_reasons.append(f"Финансово-рискованная операция ({tool.name})")
+
+        amount_minor = _extract_amount_minor_units(arguments)
+        if amount_minor is not None:
+            counters["total_amount_minor"] += amount_minor
+            if amount_minor >= amount_threshold:
+                risk_reasons.append(
+                    f"Крупная сумма операции ({amount_minor} коп. >= порога {amount_threshold} коп.)"
+                )
+
+        mutation = {
+            "step_id": step_id_label,
+            "tool": step.tool,
+            "source": tool.source,
+            "method": tool.method,
+            "path": resolved_path,
+            "arguments": arguments,
+            "depends_on": step_deps,
+            "affected_ids": step_ids,
+            "amount_minor": amount_minor,
+            "risk_reasons": risk_reasons,
+        }
+        planned_mutations.append(mutation)
+        step_trace.append(
+            {
+                "step_id": step_id_label,
+                "tool": step.tool,
+                "action": "planned_mutation",
+                "method": tool.method,
+                "path": resolved_path,
+                "depends_on": step_deps,
+                "risk_reasons": risk_reasons,
+            }
+        )
+        return _simulate_mutation_response(step_id_label, arguments)
+
+    for step in plan.steps:
+        step_label = f"{prefix}{step.id}" if prefix else step.id
+        deps = [f"{prefix}{d}" if prefix else d for d in _extract_step_dependencies(step)]
+        effective_on_error = step.on_error or plan.on_error
+
+        if step.when is not None and not _evaluate_when(step.when, results):
+            counters["skipped"] += 1
+            results[step.id] = {"skipped": True}
+            tool_meta = registry.get(step.tool)
+            step_trace.append(
+                {
+                    "step_id": step_label,
+                    "tool": step.tool,
+                    "action": "skipped_by_when",
+                    "method": tool_meta.method,
+                    "depends_on": deps,
+                }
+            )
+            continue
+
+        if step.for_each is not None:
+            items = _resolve_ref(step.for_each.ref, results)
+            if items is _UNRESOLVED:
+                raise ValueError(
+                    f"Step {step_label} ({step.tool}): Unresolved for_each reference: {step.for_each.ref}"
+                )
+            if not isinstance(items, list):
+                raise ValueError(f"Step {step_label} ({step.tool}): for_each target must be a list")
+            if len(items) > MAX_FOREACH_ITEMS:
+                raise ValueError(
+                    f"Step {step_label} ({step.tool}): for_each length {len(items)} exceeds limit {MAX_FOREACH_ITEMS}"
+                )
+            batch_res: list[JsonValue] = []
+            for idx, item in enumerate(items):
+                item_label = f"{step_label}[{idx}]"
+                try:
+                    arguments = substitute(
+                        step.arguments, results, current_item=item, action_inputs=action_inputs
+                    )
+                    if not isinstance(arguments, dict):
+                        raise ValueError("Resolved arguments must be an object")
+                    batch_res.append(await run_one(step, item_label, deps, arguments))
+                except ValueError as exc:
+                    if effective_on_error == "continue":
+                        batch_res.append({"error": str(exc)})
+                    else:
+                        raise ValueError(f"Step {item_label} ({step.tool}): {exc}") from None
+            results[step.id] = batch_res
+        else:
+            try:
+                arguments = substitute(step.arguments, results, action_inputs=action_inputs)
+                if not isinstance(arguments, dict):
+                    raise ValueError("Resolved arguments must be an object")
+                results[step.id] = await run_one(step, step_label, deps, arguments)
+            except ValueError as exc:
+                if effective_on_error == "continue":
+                    results[step.id] = {"error": str(exc)}
+                else:
+                    raise ValueError(f"Step {step_label} ({step.tool}): {exc}") from None
+
+    return results
+
+
+async def dry_run_plan(
+    plan: Plan,
+    registry: ToolRegistry,
+    *,
+    policy: ApprovalPolicy | None = None,
+) -> tuple[dict[str, JsonValue], int]:
+    """Simulate a plan: execute read-only GET steps, intercept all mutations, and return an impact report."""
+    amount_threshold = policy.amount_threshold if policy is not None else 10000
+    planned_mutations: list[dict[str, Any]] = []
+    step_trace: list[dict[str, Any]] = []
+    affected_ids: set[str] = set()
+    counters = {"read_calls": 0, "skipped": 0, "total_amount_minor": 0}
+    budget = [0]
+
+    results = await _dry_run_inner(
+        plan,
+        registry,
+        amount_threshold=amount_threshold,
+        planned_mutations=planned_mutations,
+        step_trace=step_trace,
+        affected_ids=affected_ids,
+        counters=counters,
+        budget=budget,
+    )
+
+    risky_count = sum(1 for m in planned_mutations if m["risk_reasons"])
+    read_results: dict[str, JsonValue] = {}
+    for sid in plan.return_steps:
+        val = results.get(sid)
+        if val is not None and not _contains_simulated(val):
+            read_results[sid] = val
+
+    report: dict[str, JsonValue] = {
+        "dry_run": True,
+        "summary": {
+            "read_calls_executed": counters["read_calls"],
+            "mutations_planned": len(planned_mutations),
+            "steps_skipped": counters["skipped"],
+            "affected_tools": sorted({m["tool"] for m in planned_mutations}),
+            "affected_ids": sorted(affected_ids),
+            "total_amount_minor": counters["total_amount_minor"],
+            "risky_steps_count": risky_count,
+            "would_require_approval": bool(policy and policy.enabled and risky_count > 0),
+        },
+        "planned_mutations": planned_mutations,
+        "read_results": read_results,
+        "step_trace": step_trace,
+    }
+    return report, counters["read_calls"]
