@@ -1,299 +1,323 @@
-# Программируемый MCP-шлюз для REST API (ЮKassa)
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="YooGate MCP — программируемый MCP-шлюз поверх Official MCP и REST API v3 ЮKassa" width="100%"/>
+</p>
 
-Динамический MCP-сервер (Streamable HTTP) поверх любой OpenAPI 3.0/3.1 спецификации. Вместо того чтобы отдавать языковой модели десятки тяжёлых схем инструментов в `tools/list`, шлюз предоставляет всего **три метаинструмента**:
+<p align="center">
+  <img src="https://img.shields.io/badge/ЮKassa_MCP_Hackathon-Трек_«Интегратор»-0070FF?style=flat-square" alt="Hackathon Track"/>
+  <img src="https://img.shields.io/badge/Команда-pencil-111827?style=flat-square" alt="Team pencil"/>
+  <img src="https://img.shields.io/badge/tools%2Flist-45_%E2%86%92_3_(%E2%88%9298.5%25)-059669?style=flat-square" alt="Token Savings"/>
+  <img src="https://img.shields.io/badge/Protocol-MCP_Streamable_HTTP-0070FF?style=flat-square" alt="MCP Streamable HTTP"/>
+  <img src="https://img.shields.io/badge/OpenAPI-3.0_%2F_3.1_(36_ops)-334155?style=flat-square" alt="OpenAPI"/>
+  <img src="https://img.shields.io/badge/License-MIT-5B6573?style=flat-square" alt="MIT License"/>
+</p>
 
-1. **`search(...)` (Гибридный поиск)** — поддерживает два режима в одном инструменте:
-   - **Серверный фильтр / regex** (`query`, `names`, `tag`, `method`, `include_schemas`) — быстрый поиск по имени, пути, тегу и описанию без генерации Python-кода.
-   - **Code Mode (`code`)** — модель пишет Python-код, который выполняется в изолированной песочнице [Pydantic Monty](https://github.com/pydantic/monty) по каталогу `tools` и вырезает только нужные фрагменты крупных схем (> 16 КиБ).
-2. **`execute(plan)` (Multi-action Plan)** — модель передаёт декларативный JSON-план цепочки REST-запросов (с подстановкой `$ref`, шаблонами `$template`, циклами `for_each`, условиями `when` и политикой ошибок `on_error`), а сервер сам валидирует и выполняет весь сценарий без промежуточных прогонов через LLM.
-3. **`save_action(...)` (Кастомные действия продавца)** — ИИ может сохранить новый переиспользуемый сценарий с входными параметрами (`$input`) прямо на сервере (`custom_actions/*.json`). Действие попадает в общий пул каталога (`source: "custom"`, тег `Custom`), переживает перезапуски и обновления OpenAPI, и **любой другой агент**, подключённый к аккаунту продавца, сразу находит его через `search(...)` и запускает через `execute(...)`.
+**YooGate MCP** — программируемый MCP-шлюз корпоративного уровня для экосистемы **ЮKassa** (команда **`pencil`**, Трек 2 · **«Интегратор»**, хакатон «Агентизация платежей с MCP ЮKassa»).
 
-В комплекте также идут:
-- **Веб-дашборд и визуализатор OpenAPI ↔ MCP** (`GET /ui`) — живое сопоставление эндпоинтов OpenAPI, инструментов официального MCP ЮKassa и кастомных действий, счётчик экономии токенов, песочница с режимом **Репетиции (`dry_run`)**, витрина готовых бизнес-паков, мастер подключения агентов с выдачей ключей, симулятор вебхуков ЮKassa, очередь подтверждений HITL и журнал запросов с ролями.
-- **Режим репетиции (`dry_run: true` в `execute`)** — выполняет безопасные `GET`-шаги (чтобы развернуть `for_each` и проверить `when`), блокирует все мутации и возвращает полную сводку последствий (`affected_ids`, `planned_mutations`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`).
-- **Мультиагентные роли и API-ключи (`/roles`, `/agents`)** — разграничение прав между подключёнными агентами (`analyst`, `support`, `admin`): фильтрация каталога `search`, блокировка запрещённых шагов в `execute` и учёт вызовов по агентам в `/metrics` и логах.
-- **Бизнес-паки в 1 клик (`/packs`) и триггеры по вебхукам ЮKassa (`/webhooks/yookassa`)** — мгновенная установка готовых наборов сценариев (`shop_starter`, `yookassa_pro`) и автоматический запуск кастомных действий при событиях вроде `payment.waiting_for_capture` (с поддержкой HITL и `dry_run`).
-- **Прокси официального MCP ЮKassa** (`UPSTREAM_MCP_URL` + `UPSTREAM_MCP_TOKEN`) — объединяет официальный MCP ЮKassa с OpenAPI REST-операциями и кастомными действиями в единый каталог.
-- **Контур подтверждения человеком (Human-in-the-Loop)** — перехват рискованных операций (возвраты, удаления, выплаты, крупные суммы) до явного подтверждения через `/ui` или API.
-- **Готовый скачиваемый Agent Skill** для LLM-клиентов продавца — [skills/yookassa-mcp-gateway/SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) (доступен прямо с сервера через `GET /skill` и MCP-ресурс `gateway://skill`).
+Вместо того чтобы на каждом шаге диалога отправлять языковой модели **45 тяжёлых JSON-схем** (9 инструментов официального MCP + 36 операций REST API v3 = **93 895 токенов/раунд**), шлюз отдаёт всего **3 метаинструмента** (**1 415 токенов/раунд**, экономия **−98.5% / 66.4×**):
 
-При изменении OpenAPI (по HTTP с поддержкой `ETag` / `If-Modified-Since` или в локальном YAML/JSON-файле) фоновый watcher автоматически перекомпилирует каталог и атомарно обновляет его без перезапуска шлюза.
-
----
-
-## Архитектура вкратце
-
-```mermaid
-flowchart LR
-    LLM["ИИ-агент / MCP-клиент"] -- "1. search(python)" --> GW["MCP-шлюз (FastMCP)"]
-    LLM -- "2. execute(plan JSON)" --> GW
-    GW -- "Monty sandbox" --> CM["Code Mode (tools)"]
-    GW -- "Plan Engine" --> EX["Multi-Action Executor"]
-    EX -- "HTTPX + Auth + Idempotence-Key" --> API["REST API (Mock / ЮKassa)"]
-    API -. "OpenAPI polling (ETag / SHA-256)" .-> W["CatalogWatcher"]
-    W -- "atomic swap" --> REG["ToolRegistry"]
-```
-
-Подробный разбор всех модулей, диаграммы последовательности и модель безопасности — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).  
-Полный справочник формата JSON-планов для `execute(plan)` — в [docs/PLAN_DSL.md](docs/PLAN_DSL.md).
+1. **`search(...)`** — гибридный поиск по единому каталогу (быстрые серверные фильтры/regex + Code Mode в изолированной песочнице [Pydantic Monty](https://github.com/pydantic/monty) для вырезки нужных полей из тяжёлых схем > 16 КиБ).
+2. **`execute(plan, dry_run, approval_id)`** — выполнение декларативных многошаговых планов (`$ref`, `$template`, `for_each`, `when`, `on_error`) на стороне сервера за **1 LLM-раунд**, с режимом репетиции **`dry_run`** и контуром подтверждения человеком (**HITL**).
+3. **`save_action(...)`** — сохранение переиспользуемых бизнес-сценариев мерчанта (`$input`) прямо на сервере, чтобы любой другой подключённый агент сразу находил и вызывал их.
 
 ---
 
-## Быстрый старт: демо в 1 команду (без LLM-ключа)
+## Быстрый тест для жюри (30 секунд)
 
-В репозитории уже подготовлено виртуальное окружение `.venv` со всеми зависимостями (Python 3.12). Для запуска самодостаточного сценария из 7 шагов выполните:
+Публичный стенд развёрнут на **Dokploy** (актуальная сборка обновляется при каждом деплое ветки):
 
-```bash
-.venv/bin/python -m scripts.demo
-# или через Makefile:
-make demo
-```
-
-Скрипт поднимет демонстрационное платёжное API и MCP-шлюз на локальных портах и проверит все **9 сценариев**:
-1. `tools/list` отдаёт только `['search', 'execute', 'save_action']`, тогда как `/catalog` содержит 7 REST-операций.
-2. Поиск операций по тегам, методам и схемам через `search` в песочнице Monty.
-3. Цепочку вызовов `create_payment → get_receipt → create_refund` со ссылками `$ref` и шаблонами `$template`.
-4. Пакетный и условный план с `for_each`, `$item` и `when` (выгрузка чеков всех успешных платежей + подтверждение `demo-3` по условию `status == "pending"`).
-5. **Автоматическое расширение MCP при изменении OpenAPI**: после активации новых эндпоинтов в демо API (`list_currencies`, `get_payment_summary`) шлюз сам подхватывает их без `POST /reload`.
-6. Компиляцию полной официальной спецификации ЮKassa ([specs/yookassa.yaml](specs/yookassa.yaml)): **36 из 36 операций**, 0 пропусков (с автогенерацией `Idempotence-Key` и поддержкой `deepObject`).
-7. **Кастомное действие продавца и скачиваемый Skill**: Агент #1 сохраняет `payment_with_receipt` через `save_action`, Агент #2 находит его в общем пуле через `search(tag="Custom")` и запускает через `execute`, а `GET /skill` отдаёт `SKILL.md`.
-8. **Контур HITL и экономия токенов**: блокировка возврата `create_refund`, подтверждение через `/approvals/{id}/approve` и проверка телеметрии `/metrics`.
-9. **Режим Dry-Run, роли агентов, бизнес-пак и вебхуки ЮKassa**: репетиция пакетного возврата (`dry_run=true`) без побочных эффектов, выпуск ключа `analyst` через `/agents` (скрыты мутации), установка пакета `shop_starter` в 1 клик и авто-подтверждение `demo-3` по вебхуку `payment.waiting_for_capture`.
-
----
-
-## Продакшен-деплой на VPS (за отдельным Nginx на 443)
-
-В [docker-compose.yml](docker-compose.yml) запускается **только наш проект** (`gateway` + персистентный том `/data` со SQLite WAL `gateway.db`, кастомными действиями и правилами вебхуков; биндится на `127.0.0.1:8000`, наружу Python не торчит). Для вашего отдельного Docker-контейнера Nginx подготовлен готовый HTTPS-конфиг [deploy/nginx-yookassa-mcp.conf](deploy/nginx-yookassa-mcp.conf):
-
-```bash
-# 1. Поднять наш проект в 1 команду (генерирует .env, ключи и собирает образ):
-./deploy/deploy.sh
-
-# 2. Подключить контейнер шлюза к сети вашего Nginx-контейнера:
-docker network connect <имя_сети_nginx> yookassa-mcp-gateway
-```
-
-Подробная схема продакшен-архитектуры, настройка Nginx на 443 и переключение на песочницу/прод ЮKassa — в [docs/PRODUCTION_ARCHITECTURE.md](docs/PRODUCTION_ARCHITECTURE.md).
-
----
-
-## Запуск сервисов вручную
-
-### 1. Демонстрационный REST API (порт 8001)
-
-```bash
-.venv/bin/uvicorn mock_api.main:app --host 127.0.0.1 --port 8001
-# или: make run-mock
-```
-
-Демо API хранит данные в памяти (предустановлены платежи `demo-1`, `demo-2`, `demo-3` и чеки `receipt-1..3`, суммы в копейках) и публикует OpenAPI на `http://127.0.0.1:8001/openapi.json`.
-
-### 2. MCP-шлюз (порт 8000)
-
-Во втором терминале:
-
-```bash
-.venv/bin/uvicorn gateway.main:app --host 127.0.0.1 --port 8000
-# или: make run-gateway
-```
-
-Полезные эндпоинты шлюза:
-- `http://127.0.0.1:8000/ui` — **веб-дашборд** (визуализация OpenAPI ↔ MCP, песочница, кастомные действия, HITL-очередь, метрики токенов, журнал запросов).
-- `http://127.0.0.1:8000/mcp` — Streamable HTTP точка подключения для любого MCP-клиента (плюс MCP-ресурс `gateway://skill`).
-- `GET http://127.0.0.1:8000/skill` — скачать готовый [SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) для подключения к агенту продавца (`curl -fsS http://127.0.0.1:8000/skill -o SKILL.md`).
-- `GET http://127.0.0.1:8000/metrics` и `GET http://127.0.0.1:8000/mapping` — живая статистика экономии токенов и детальная карта сопоставления OpenAPI ↔ MCP.
-- `GET http://127.0.0.1:8000/approvals` и `GET/POST http://127.0.0.1:8000/policy` — очередь и политика подтверждений (HITL).
-- `GET http://127.0.0.1:8000/packs` и `POST http://127.0.0.1:8000/packs/{pack_id}/install` — готовые стартовые пакеты действий (`shop_starter`, `yookassa_pro`) в 1 клик.
-- `GET http://127.0.0.1:8000/roles` и `GET/POST/DELETE http://127.0.0.1:8000/agents` — управление ролями (`analyst`, `support`, `admin`) и API-ключами подключённых агентов.
-- `GET/POST/DELETE http://127.0.0.1:8000/webhooks/rules`, `GET /webhooks/log`, `POST /webhooks/yookassa` — правила авто-запуска действий по вебхукам ЮKassa.
-- `POST http://127.0.0.1:8000/api/execute` — выполнение плана из веб-песочницы (поддерживает `dry_run: true`).
-- `GET http://127.0.0.1:8000/health` — состояние шлюза, хэш OpenAPI, счётчики OpenAPI / Official MCP / Custom, интервал опроса.
-- `GET http://127.0.0.1:8000/catalog` — компактный список скомпилированных операций и кастомных действий.
-- `GET http://127.0.0.1:8000/actions` / `DELETE /actions/{name}` — просмотр и удаление сохранённых кастомных действий продавца.
-- `POST http://127.0.0.1:8000/reload` — принудительная перекомпиляция OpenAPI-каталога и ресинк официального MCP.
-
-### Как руками проверить обновление OpenAPI → MCP (3 способа)
-
-1. **Сразу в браузере (рекомендуется для демо):**
-   - Запустите `make run-mock` и `make run-gateway`, откройте `http://127.0.0.1:8000/ui`.
-   - Во вкладке **«OpenAPI ↔ MCP маппинг»** сейчас 7 операций.
-   - В другом терминале добавьте новый эндпоинт на лету:
-     ```bash
-     curl -fsS -X POST http://127.0.0.1:8001/_demo/add-custom-route \
-       -H 'Content-Type: application/json' \
-       -d '{"path":"/promo/check","operation_id":"check_promo","summary":"Проверка промокода","tag":"Promo","sample_response":{"discount":15}}'
-     ```
-   - Через ≤5 секунд (интервал `OPENAPI_POLL_INTERVAL=5`) таблица в `/ui` автоматически обновится и покажет **8-й инструмент `check_promo` с зелёным бейджем `NEW`** — его сразу можно запустить во вкладке «Песочница».
-2. **Включить пакет дополнительных маршрутов на демо API:**
-   ```bash
-   curl -fsS -X POST http://127.0.0.1:8001/_demo/enable-extra-routes
-   ```
-   Через ~5 секунд в `/ui` и `/catalog` автоматически появятся `list_currencies` и `get_payment_summary`.
-3. **Как разработчик — отредактировать локальный файл или код:**
-   - Запустите шлюз на локальный YAML-файл (`OPENAPI_SOURCE=./my_spec.yaml make run-gateway`) или добавьте маршрут прямо в [mock_api/main.py](mock_api/main.py) (запустив uvicorn с `--reload`).
-   - Измените файл спецификации / добавьте `@app.get(...)` — фоновый watcher заметит новый SHA-256 и сразу обновит MCP-каталог.
-
----
-
-## Запуск со спецификацией ЮKassa (36/36 операций)
-
-Чтобы поднять шлюз с официальной спецификацией `specs/yookassa.yaml`:
-
-```bash
-OPENAPI_SOURCE=specs/yookassa.yaml \
-REST_BASE_URL=http://127.0.0.1:8001 \
-.venv/bin/uvicorn gateway.main:app --host 127.0.0.1 --port 8000
-# или: make run-yookassa
-```
-
-Для подключения к реальному стенду ЮKassa задаются `REST_BASE_URL=https://api.yookassa.ru/v3` и учётные данные `REST_BASIC_AUTH_USER` / `REST_BASIC_AUTH_PASSWORD` (или `REST_BEARER_TOKEN`) в `.env` — они инжектируются шлюзом на уровне HTTP-заголовков и никогда не попадают в контекст LLM.
-
----
-
-## Запуск CLI-агента с LLM
-
-Скопируйте `.env.example` в `.env` и заполните `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (поддерживается любой OpenAI-compatible провайдер, включая локальные `llama.cpp` / `vLLM` / `Ollama`).
-
-### Одиночный запрос (с подробным логом шагов `-v`)
-
-```bash
-.venv/bin/python -m agent.main -v \
-  'Найди через search схемы чтения платежа и чека, затем через execute получи чек по платежу demo-1 и выведи номер и сумму.'
-```
-
-```bash
-.venv/bin/python -m agent.main -v \
-  'Создай тестовый платёж на 4200 копеек с описанием "Проверка CLI" и покажи ID платежа и номер чека.'
-```
-
-### Интерактивный режим (REPL)
-
-```bash
-.venv/bin/python -m agent.main -i -v
-```
-
-Флаги CLI:
-- `-v, --verbose` — вывод в `stderr` каждого раунда LLM, сгенерированного кода `search` / JSON-плана `execute` и ответа MCP.
-- `-i, --interactive` — интерактивная сессия с сохранением истории диалога (выход: `exit` или `quit`).
-- `--mcp-url URL` — переопределение адреса MCP-сервера (по умолчанию из `MCP_URL` или `http://127.0.0.1:8000/mcp`).
-- `--max-rounds N` — лимит раундов LLM за один запрос (по умолчанию `10`).
-
----
-
-## Переменные окружения
-
-| Переменная | По умолчанию | Назначение |
+| Ресурс | Адрес | Назначение |
 | --- | --- | --- |
-| `OPENAPI_SOURCE` | `http://127.0.0.1:8001/openapi.json` | URL (`http/https`) или путь к локальному YAML/JSON-файлу OpenAPI |
-| `REST_BASE_URL` | `http://127.0.0.1:8001` | Базовый URL целевого REST API (блокирует редиректы и подмену `servers`) |
-| `OPENAPI_POLL_INTERVAL` | `5.0` | Интервал фоновой проверки OpenAPI в секундах (`0` — отключить опрос) |
-| `HTTP_TIMEOUT_SECS` | `10.0` | Таймаут HTTP-запросов шлюза к OpenAPI и REST API |
-| `CUSTOM_ACTIONS_DIR` | `custom_actions` | Каталог на диске для хранения пользовательских действий (`*.json`) |
-| `UPSTREAM_MCP_URL` | — | URL официального MCP ЮKassa (`https://mcp.yookassa.ru`) для проксирования в общий пул |
-| `UPSTREAM_MCP_TOKEN` | — | Bearer-токен для `UPSTREAM_MCP_URL` (не раскрывается моделям и в логах) |
-| `UPSTREAM_MCP_PREFIX` | — | Необязательный префикс имён инструментов официального MCP |
-| `REQUIRE_APPROVAL` | `false` | Включить HITL-подтверждение для возвратов, удалений и крупных сумм |
-| `APPROVAL_AMOUNT_THRESHOLD` | `10000` | Порог суммы (в копейках), с которого платёж требует HITL-подтверждения |
-| `AGENT_TOKENS` | — | CSV `name:token=role` (или `token=role`) для статических ключей агентов (`analyst`\|`support`\|`admin`); при непустом значении включает строгую проверку Bearer-токена (`strict_auth=true`) |
-| `DATA_DIR` | — | Каталог SQLite-БД `gateway.db` (персистентность агентов, HITL, логов и метрик) |
-| `ADMIN_API_KEY` | — | Ключ для защиты управляющих маршрутов (`/policy`, `/approvals`, `/agents`, `/reload`, `/api/*`) |
-| `WEBHOOK_SECRET` | — | Секрет для `POST /webhooks/yookassa` (`X-Webhook-Secret` или `?secret=`) |
-| `WEBHOOK_ALLOWED_CIDRS` | — | Белый список подсетей вебхуков (`yookassa` разворачивается в официальные CIDR ЮKassa) |
-| `TRUST_PROXY_HEADERS` | `false` | Доверять `X-Forwarded-For` / `X-Real-IP` за обратным прокси (Caddy/Nginx) |
-| `RATE_LIMIT_RPM` | `0` | Ограничение запросов/мин на `/mcp`, `/api/*`, `/webhooks/yookassa` (`0` — выключено) |
-| `DEDUP_WINDOW_SECS` | `0` | Окно защиты (в секундах) от повторных мутаций без явного `Idempotence-Key` |
-| `MAX_RESPONSE_BYTES` | `262144` | Порог усечения сверхкрупных ответов REST API |
-| `MONTY_MAX_PROCESSES` | `2` | Число воркеров песочницы Pydantic Monty (`1..8`) |
-| `REST_BASIC_AUTH_USER` | — | Логин Basic Auth (например, `shopId` ЮKassa) |
-| `REST_BASIC_AUTH_PASSWORD` | — | Пароль Basic Auth (секретный ключ ЮKassa) |
-| `REST_BEARER_TOKEN` | — | Bearer-токен (приоритетнее Basic Auth, если заданы оба) |
-| `MCP_URL` | `http://127.0.0.1:8000/mcp` | URL MCP-шлюза для CLI-агента |
-| `LLM_BASE_URL` | — | Base URL OpenAI-compatible API |
-| `LLM_API_KEY` | — | Ключ API провайдера LLM |
-| `LLM_MODEL` | — | Имя модели (например, `gpt-4o-mini`, `qwen3-4b` и т. д.) |
+| **Веб-дашборд (5 разделов)** | [https://yookassa.ruka.me](https://yookassa.ruka.me) | Обзор, каталог инструментов, песочница `Dry-Run`, мастер агентов RBAC, HITL и аудит |
+| **MCP Endpoint (Streamable HTTP)** | `https://yookassa.ruka.me/mcp` | Подключение Cursor, Claude Desktop, VS Code, локальных LLM и CLI-агента |
+| **Скачиваемый Agent Skill** | [https://yookassa.ruka.me/skill](https://yookassa.ruka.me/skill) | Инструкция `SKILL.md` для агентов (`curl -fsS https://yookassa.ruka.me/skill -o SKILL.md`) |
+| **Проверка готовности (Health)** | [https://yookassa.ruka.me/ready](https://yookassa.ruka.me/ready) | Readiness-проба контейнера и число загруженных инструментов |
+| **Входящие вебхуки ЮKassa** | `https://yookassa.ruka.me/webhooks/yookassa` | Приём событий ЮKassa с проверкой секрета, CIDR и авто-запуском сценариев |
+
+### Подключение за 15 секунд (Cursor / Claude Desktop / VS Code)
+
+Выпустите персональный Bearer-токен с нужной ролью (`analyst`, `support` или `admin`) в разделе **«Агенты и доступы»** дашборда и добавьте блок в `mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "yoogate-yookassa": {
+      "url": "https://yookassa.ruka.me/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_MCP_TOKEN>"
+      }
+    }
+  }
+}
+```
+
+### 3 готовых промпта для проверки жюри
+
+1. **Сверка платежей и фискальных чеков за 1 план (Read-Only, подходит даже для роли `analyst`):**
+   > «Через `search` найди инструменты списка платежей и фискальных чеков официального MCP ЮKassa, затем за один вызов `execute` получи последние 5 успешных платежей и связанные с ними чеки 54-ФЗ, и сведи всё в таблицу: ID, сумма, статус чека.»
+
+2. **Платёж с чеком 54-ФЗ и сохранением карты / автоплатёж (Official MCP `/hackathon`):**
+   > «Создай тестовый платёж на 1 490.00 RUB с фискальным чеком по 54-ФЗ (товар «Подписка YooGate Pro», НДС без НДС, email `buyer@example.com`) и флагом `save_payment_method: true`, верни ссылку на оплату и объясни, как повторить списание по `payment_method_id` для автоплатежа.»
+
+3. **Безопасный возврат через `dry_run` + HITL (демонстрация защитного контура):**
+   > «Сначала сделай репетицию (`dry_run: true`) возврата 500.00 RUB с чеком 54-ФЗ по последнему успешному платежу и покажи сводку последствий. После моего подтверждения отправь боевой `execute` — если сработает HITL, выдай `approval_id`, чтобы я одобрил операцию в дашборде `/ui`.»
 
 ---
 
-## Тестирование
+## Простым языком: как это работает и зачем нужен OpenAPI
+
+- **Что такое `specs/yookassa.yaml`?** Это **внешняя официальная OpenAPI-спецификация REST API v3 ЮKassa** (36 операций), а *не* внутренняя схема FastAPI самого шлюза. Шлюз читает её на лету и компилирует операции в каталог инструментов в памяти — без генерации кода и без ручного переписывания обёрток под каждый новый метод.
+- **Как отслеживаются изменения (SHA-256 и `watcher.py`)?** Фоновый процесс `CatalogManager` (`gateway/watcher.py`) периодически проверяет источник спецификации: по HTTP с поддержкой кэширования **`ETag` / `If-Modified-Since` (`304 Not Modified`)** или по локальному файлу. Изменения определяются по **SHA-256 хэшу** сырых байтов. При обновлении спецификация перекомпилируется в отдельном потоке и атомарно подменяется под `Lock` — **без перезапуска сервера** и без потери рабочего каталога при ошибке парсинга.
+- **Зачем нужен Dynamic OpenAPI Overlay (`/openapi/custom`)?** Если у мерчанта появился собственный внутренний эндпоинт или ЮKassa выпустила новый метод, которого ещё нет в базовом YAML, разработчик может добавить его через API или UI в файл `_openapi_overlay.json` — оверлей поверх базовой спецификации мгновенно станет доступен всем агентам и переживёт обновление базового файла.
+
+---
+
+## Граница ответственности: Official MCP (9) vs REST API v3 (27 доп. из 36)
+
+YooGate **не заменяет** официальный MCP ЮKassa, а **усиливает его**: объединяет оба слоя в единый управляемый каталог с **жёстким приоритетом Official MCP** над дублирующимися операциями REST API v3.
+
+| Слой | Источник | Инструменты / возможности | Когда используется |
+| --- | --- | --- | --- |
+| **Official MCP ЮKassa** *(приоритет)* | `https://mcp.yookassa.ru/hackathon` (`source: "upstream_mcp"`) | **9 инструментов**: `create_payment` (+ чек 54-ФЗ + `save_payment_method`/автоплатёж), `get_payment`, `get_payments_list`, `create_invoice` (+ чек), `get_invoice`, `create_refund` (+ чек), `get_refund`, `get_refunds_list`, `get_receipts` | **По умолчанию** для всех базовых сценариев платежей, счетов, чеков, возвратов и подписок |
+| **REST API v3 ЮKassa** *(расширение)* | `specs/yookassa.yaml` + Overlay (`source: "openapi"`) | **36 операций OpenAPI**, из которых **27 уникальных дополнительных методов**: двухстадийные `capture` и `cancel` платежа, массовые выплаты (`payouts`, `payouts/search` с `deepObject`), безопасные сделки (`deals`), персональные данные (`personal_data`), самозанятые (`self_employed`), управление вебхуками (`/webhooks`), настройки магазина (`/me`), `payment_methods` | Когда бизнесу нужны корпоративные и интеграционные сценарии за пределами 9 базовых инструментов MCP |
+| **Кастомные действия и паки** | `save_action(...)`, `gateway/packs.py` (`source: "custom"`) | Многошаговые бизнес-сценарии мерчанта и 1-клик пакеты (`yookassa_hackathon_pro`, `yookassa_pro`, `yookassa_sandbox_mcp`, `shop_starter`) | Повторяемые цепочки (например, «аудит платежа + чеки + возвраты» или «сверка счёта») за 1 вызов |
+
+---
+
+## Архитектура и карта ролей
+
+<p align="center">
+  <img src="docs/assets/architecture.svg" alt="Архитектура YooGate MCP" width="100%"/>
+</p>
+
+<p align="center">
+  <img src="docs/assets/roles.svg" alt="Карта ролей YooGate MCP" width="100%"/>
+</p>
+
+### 5 разделов веб-интерфейса `/ui` (светлый минимализм ЮKassa)
+
+Интерфейс построен как единый центр управления для мерчанта, интегратора и администратора стенда:
+
+1. **Обзор (Дашборд)** — агрегированная сводка (`GET /api/dashboard`): экономия токенов и сэкономленные LLM-раунды, статус Official MCP и OpenAPI (SHA-256), быстрый выбор аккаунта мерчанта и переключение `DEMO_MODE`.
+2. **Инструменты и паки** — единый каталог **Official MCP (9) + REST API v3 (36) + Custom**, инспектор схем и байт/токенов, конструктор OpenAPI Overlay и установка готовых бизнес-паков в 1 клик (включая **`yookassa_hackathon_pro`** под 9 инструментов `/hackathon`).
+3. **Песочница (`Plan DSL` + `Dry-Run`)** — интерактивный запуск планов и кастомных действий с режимом репетиции `dry_run: true`: до реального списания/возврата показывает карточку последствий (`affected_ids`, `planned_mutations`, `total_amount_minor`, `would_require_approval`).
+4. **Агенты и доступы (RBAC)** — управление встроенными (`analyst`, `support`, `admin`) и кастомными ролями с лимитом суммы, выпуск/отзыв Bearer-токенов, готовый JSON-конфиг для Cursor/Claude и кнопка скачивания `SKILL.md`.
+5. **Безопасность и аудит (HITL + Вебхуки)** — очередь подтверждений рискованных операций («Одобрить» / «Отклонить»), настройка порога суммы HITL, правила и симулятор вебхуков ЮKassa, сквозной журнал аудита по ролям и аккаунтам.
+
+Подробное описание модулей, диаграммы последовательности и модель угроз — в [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), справочник формата планов — в [docs/PLAN_DSL.md](docs/PLAN_DSL.md), питч и ответы на вопросы жюри — в [docs/PITCH.md](docs/PITCH.md).
+
+---
+
+## Воспроизводимый бенчмарк экономии токенов
+
+Бенчмарк запускается локально без внешних API-ключей и без `fastmcp` (нужен только Python 3 и `PyYAML`):
 
 ```bash
-.venv/bin/pytest -v
-# или: make test
+python3 scripts/benchmark_tokens.py
+# Машиночитаемый JSON-отчёт:
+python3 scripts/benchmark_tokens.py --json
 ```
 
-Набор тестов проверяет:
-- компиляцию всех 36/36 операций `specs/yookassa.yaml`, валидацию JSON Schema, блокировку опасных заголовков и работу с `ETag` (`tests/test_compiler.py`);
-- сериализацию `path` / `query` / `deepObject` / `header`, автогенерацию `Idempotence-Key`, защиту от SSRF/редиректов и инъекцию авторизации (`tests/test_registry.py`);
-- гибридный `search` (regex/фильтры + `include_schemas`, защита от переполнения) и лимиты песочницы Monty (`tests/test_codemode.py`);
-- декларативный процессор планов (`$ref`, `default`, `$template`, `for_each`/`$item`, `when`, `on_error`, лимиты вызовов) (`tests/test_executor.py`) и режим репетиции `dry_run` (`tests/test_dry_run.py`);
-- кастомные действия, HITL-политики, прокси официального MCP и детерминированную телеметрию токенов (`tests/test_actions.py`, `tests/test_policy.py`, `tests/test_upstream.py`, `tests/test_metrics.py`);
-- мультиагентные роли и API-ключи (`tests/test_scopes.py`), стартовые пакеты действий и триггеры по вебхукам (`tests/test_packs_webhooks.py`);
-- сквозную работу по Streamable HTTP, веб-дашборд `/ui`, автоматическое обновление при изменении HTTP OpenAPI и локального YAML-файла, а также агентный цикл (`tests/test_gateway.py`).
+> **Методика подсчёта:** используется та же детерминированная BPE-эвристика, что и в рантайм-телеметрии [`gateway/metrics.py`](gateway/metrics.py) (**это аналитическая эвристика, а не `tiktoken`**): ~4 латинских/цифровых символа или ~2 кириллических символа на токен, групповая пунктуация JSON (1..3 символа) = 1 токен; OpenAPI `$ref` развёрнуты в `$defs` аналогично [`gateway/compiler.py`](gateway/compiler.py).
 
-### Результаты живого A/B-теста на локальных моделях (`llama-server`, `Vulkan0`)
+### 1. Накладные расходы `tools/list` на 1 LLM-раунд
 
-Проверено на 4 естественных запросах на русском без подсказок имён инструментов (`--temp 0.35 --seed 17`):
-- **P1**: чек по `demo-1` (цепочка `get_payment` → `get_receipt` с `$ref`)
-- **P2**: создать платёж на 3500 коп. и вернуть чек
-- **P3**: чеки всех успешных платежей (`for_each` + `$item`)
-- **P4**: проверить `demo-3` и подтвердить при `pending` (`when` + `capture_payment`)
+| Вариант каталога | Инструментов | UTF-8 байт | Токенов / раунд | Экономия YooGate / раунд |
+| --- | ---: | ---: | ---: | ---: |
+| Официальный MCP ЮKassa (`/hackathon`) | 9 | 17 646 | 5 372 | −3 957 (−73.7%, 3.8×) |
+| REST API v3 ЮKassa (`specs/yookassa.yaml`, `$ref`→`$defs`) | 36 | 283 785 | 88 523 | −87 108 (−98.4%, 62.56×) |
+| **Полный объединённый каталог (MCP + REST v3)** | **45** | **301 430** | **93 895** | **−92 480 (−98.5%, 66.36×)** |
+| **YooGate MCP (`search`, `execute`, `save_action`)** | **3** | **4 240** | **1 415** | базовый уровень |
+
+### 2. Сессия из 15 шагов API (с учётом ответов `search`: +3 379 токенов)
+
+| Сценарий | LLM-раундов | Токенов на схемы + `search` | Чистая экономия vs 45 инструментов |
+| --- | ---: | ---: | ---: |
+| Наивный MCP (45 инструментов, 1 вызов = 1 раунд) | 15 | 1 408 425 | 0 (0%) |
+| Наивный OpenAPI MCP (36 инструментов, 1 вызов = 1 раунд) | 15 | 1 327 845 | — |
+| YooGate MCP (без объединения в Plan DSL, 15 раундов + `search`) | 15 | 24 604 | −1 383 821 (−98.3%) |
+| **YooGate MCP + Plan DSL (2 `search` + 5 пакетных `execute`)** | **7** | **13 284** | **−1 395 141 (−99.1%)** |
+
+> Для сравнения: одна только операция `post_payments` из `specs/yookassa.yaml` после раскрытия `$ref` занимает **74 831 байт (23 315 токенов)** — это в **16.5 раз** тяжелее всего `tools/list` YooGate целиком.
+
+### Локальный A/B-тест на открытой модели `Qwen3.5-9B`
+
+*Источник данных: внутренний локальный прогон команды на `llama-server` (`Vulkan0`, `--temp 0.35 --seed 17`), 4 естественных запроса на русском без подсказок имён инструментов (P1: чек по `demo-1` с `$ref`; P2: создать платёж + вернуть чек; P3: пакетная выгрузка чеков `for_each`; P4: условный `capture` через `when`).*
 
 | Модель и режим поиска | Ошибки синтаксиса в `search` | Попытки вызова `execute` | Результат в API (реальные действия) |
 | --- | --- | --- | --- |
 | `Qwen3-4B-Instruct-2507` (только `code`) | 4 ошибки Monty | 0 из 4 | 0 из 4 (модель выводила план текстом) |
-| `Qwen3-4B-Instruct-2507` (гибридный `search`) | 0 | 3 из 4 | 1 из 4 (**P2** создан в API и дан ответ) |
-| `Qwen3.5-9B (Q3_K_S)` (гибридный `search`) | 0 (1 `KeyError` на ЮKassa) | 4 из 4 | **3 из 4** (**P1** 2-шаговый `$ref`, **P2** создан платёж в API, **P4** `when` + `capture_payment` за 11.8 с) |
+| `Qwen3-4B-Instruct-2507` (гибридный `search`) | 0 | 3 из 4 | 1 из 4 (P2 создан в API) |
+| **`Qwen3.5-9B (Q3_K_S)` (гибридный `search`)** | **0** (1 `KeyError` на ЮKassa) | **4 из 4** | **3 из 4** (P1 `$ref`, P2 платёж, P4 `when` + `capture` за 11.8 с) |
 
-Дополнительно на каталоге ЮKassa (36 операций, `specs/yookassa.yaml`) `Qwen3.5-9B` через `search(tag=...)` корректно нашла точные имена `post_payments` и `get_payouts_search` с путями `/payments` и `/payouts/search`.
+На полной спецификации ЮKassa (36 операций) `Qwen3.5-9B` через `search(tag=...)` безошибочно нашла `post_payments` (`/payments`) и `get_payouts_search` (`/payouts/search`), тогда как наивный каталог в **88 523 токена** вообще не помещается в типовое контекстное окно локальной 9B-модели.
 
-Вывод: серверный regex/фильтр убирает синтаксические ошибки на этапе обнаружения и экономит раунды у локальных моделей, Code Mode (`code=...`) нужен для больших OpenAPI-схем (> 16 КиБ), а качество оркестрации сложных многошаговых планов напрямую зависит от класса модели.
+---
+
+## Безопасность и готовность к продакшену
+
+- **Полная изоляция ключей ЮKassa**: `REST_BASIC_AUTH_USER` / `REST_BASIC_AUTH_PASSWORD` и `UPSTREAM_MCP_TOKEN` подставляются исключительно на уровне исходящих HTTP-заголовков шлюза (`gateway/registry.py`, `gateway/upstream.py`). Они никогда не попадают в контекст LLM, ответы инструментов, песочницу Monty или логи.
+- **SHA-256 хэши токенов агентов**: выпущенные Bearer-токены (`yk_mcp_...`) хранятся в SQLite (`gateway.db`) в виде **SHA-256 хэшей** (`_by_token_hash`); сам токен отображается администратору ровно один раз при создании.
+- **RBAC с runtime-проверкой сумм**: роли (`analyst`, `support`, `admin`, кастомные роли) ограничивают допустимые HTTP-методы, теги, инструменты и максимальную сумму операции `max_amount_minor` — проверка выполняется как до запуска плана, так и **в runtime** после раскрытия динамических ссылок `$ref` / `$item`.
+- **HITL с защитой от гонки (TOCTOU)**: рискованные операции (возвраты, отмены, выплаты, `DELETE`, суммы ≥ `APPROVAL_AMOUNT_THRESHOLD`) перехватываются с фиксацией SHA-256 хэша плана (`plan_hash`). Подтверждение выполняется через атомарный переход состояний **`pending → approved → executing → executed`**, что исключает повторное списание при конкурентных запросах.
+- **`DuplicateGuard` + `Idempotence-Key`**: автоматическая генерация UUID v4 в заголовке `Idempotence-Key` для 14 мутирующих операций ЮKassa + скользящее окно дедупликации (`DEDUP_WINDOW_SECS`) защищают от двойного вызова при ретраях модели.
+- **Защита вебхуков и прокси**: `POST /webhooks/yookassa` поддерживает проверку `WEBHOOK_SECRET`, официальных CIDR-подсетей ЮKassa (`WEBHOOK_ALLOWED_CIDRS=yookassa`) и корректное извлечение клиентского IP за Cloudflare / обратным прокси (`CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP` при `TRUST_PROXY_HEADERS=true`), а также rate-limiter (`RATE_LIMIT_RPM`).
+- **Режим публичного стенда (`DEMO_MODE`)** и **мультиаккаунтность (`gateway/accounts.py`)**: позволяют жюри и мерчантам изолированно тестировать свои кастомные действия, агентов и метрики под разными никами без риска повредить чужое окружение.
+- **Изоляция Code Mode и защита от SSRF**: Python-выражения в `search(code=...)` выполняются в отдельном процессе `AsyncMonty` (лимиты: 4 КиБ кода, 250 мс CPU, 16 МиБ RAM, без сети и ФС); исходящие REST-запросы идут строго на `REST_BASE_URL` с `follow_redirects=False` и блокировкой `BLOCKED_HEADERS`.
+
+---
+
+## Локальный запуск и деплой на Dokploy / VPS
+
+### 1. Локальная установка и запуск (Python 3.12+ / `uv`)
+
+```bash
+# Клонирование и установка зависимостей (через uv или стандартный venv)
+uv sync
+# или через pip:
+# python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
+
+# Скопируйте шаблон переменных и при необходимости задайте токен хакатонного MCP
+cp .env.example .env
+```
+
+Быстрая самодостаточная демонстрация всех сценариев без LLM-ключа:
+
+```bash
+uv run python -m scripts.demo
+# или: make demo
+```
+
+Запуск шлюза с официальной спецификацией ЮKassa (36 операций) и подключением к хакатонному MCP (`https://mcp.yookassa.ru/hackathon`):
+
+```bash
+OPENAPI_SOURCE=specs/yookassa.yaml \
+REST_BASE_URL=https://api.yookassa.ru/v3 \
+UPSTREAM_MCP_URL=https://mcp.yookassa.ru/hackathon \
+UPSTREAM_MCP_TOKEN=<YOUR_UPSTREAM_MCP_TOKEN> \
+REQUIRE_APPROVAL=true \
+uv run uvicorn gateway.main:app --host 127.0.0.1 --port 8000
+```
+
+После запуска откройте `http://127.0.0.1:8000/ui`.
+
+Запуск модульных и интеграционных тестов:
+
+```bash
+uv run pytest -v
+# или: make test
+```
+
+### 2. Деплой на Dokploy (единый домен на порту `8000`)
+
+Для развёртывания в **Dokploy** подготовлен файл `docker-compose.dokploy.yml`:
+- Один сервис `gateway` слушает порт **`8000`**, на который Traefik/Dokploy направляет публичный HTTPS-домен (в нашем стенде — `https://yookassa.ruka.me`).
+- Персистентный том `/data` хранит SQLite WAL (`gateway.db`), кастомные действия (`custom_actions/*.json`), OpenAPI Overlay (`_openapi_overlay.json`) и правила вебхуков.
+- Встроенный `HEALTHCHECK` проверяет `GET /ready`.
+- Все ключи (`UPSTREAM_MCP_TOKEN`, `REST_BASIC_AUTH_*`, `ADMIN_API_KEY`, `WEBHOOK_SECRET`, `DEMO_MODE`) задаются через Environment в панели Dokploy.
+
+### 3. Деплой готового образа GHCR на VPS (`deploy/vps/`)
+
+Для классического VPS за отдельным Nginx/Cloudflare в каталоге [`deploy/vps/`](deploy/vps/) лежат готовые файлы:
+- [`deploy/vps/docker-compose.ghcr.yml`](deploy/vps/docker-compose.ghcr.yml) — запуск read-only контейнера (`no-new-privileges`, `cap_drop: ALL`) из GHCR на `127.0.0.1:8000` с сетью `yookassa_frontend`.
+- [`deploy/vps/update.sh`](deploy/vps/update.sh) — обновление образа и перезапуск контейнера одной командой.
+- [`deploy/nginx-yookassa-mcp.conf`](deploy/nginx-yookassa-mcp.conf) и [`deploy/deploy.sh`](deploy/deploy.sh) — альтернативный скрипт локальной сборки с конфигом HTTPS Nginx (подробности в [docs/PRODUCTION_ARCHITECTURE.md](docs/PRODUCTION_ARCHITECTURE.md)).
+
+### Основные переменные окружения
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `OPENAPI_SOURCE` | `http://127.0.0.1:8001/openapi.json` | URL (`http/https`) или путь к локальному YAML/JSON OpenAPI (например, `specs/yookassa.yaml`) |
+| `REST_BASE_URL` | `http://127.0.0.1:8001` | Базовый URL целевого REST API (`https://api.yookassa.ru/v3`), редиректы отключены |
+| `OPENAPI_POLL_INTERVAL` | `5.0` | Интервал фоновой проверки OpenAPI в секундах (`0` — отключить) |
+| `UPSTREAM_MCP_URL` | — | URL официального MCP ЮKassa (`https://mcp.yookassa.ru/hackathon`) |
+| `UPSTREAM_MCP_TOKEN` | — | Bearer-токен для `UPSTREAM_MCP_URL` (изолирован от LLM и логов) |
+| `UPSTREAM_MCP_PREFIX` | — | Опциональный префикс имён инструментов официального MCP |
+| `REQUIRE_APPROVAL` | `false` | Включить контур подтверждения человеком (HITL) |
+| `APPROVAL_AMOUNT_THRESHOLD` | `10000` | Порог суммы в копейках для обязательного HITL-подтверждения |
+| `DEMO_MODE` | `false` | Безопасный публичный режим стенда для демонстрации |
+| `AGENT_TOKENS` | — | Статические ключи агентов `name:token=role`; непустое значение включает `strict_auth=true` |
+| `ADMIN_API_KEY` | — | Ключ администратора (`X-Admin-Key`) для управляющих эндпоинтов |
+| `DATA_DIR` | — | Каталог персистентности (`/data` → SQLite WAL `gateway.db`, `custom_actions/`) |
+| `WEBHOOK_SECRET` | — | Секрет для проверки входящих вебхуков `POST /webhooks/yookassa` |
+| `WEBHOOK_ALLOWED_CIDRS` | — | Разрешённые подсети вебхуков (`yookassa` разворачивается в официальные CIDR ЮKassa) |
+| `TRUST_PROXY_HEADERS` | `false` | Доверять `CF-Connecting-IP` / `X-Forwarded-For` / `X-Real-IP` за обратным прокси |
+| `RATE_LIMIT_RPM` | `0` | Лимит запросов/мин на `/mcp`, `/api/*`, `/webhooks/yookassa` |
+| `DEDUP_WINDOW_SECS` | `0` | Окно `DuplicateGuard` (в секундах) против повторных мутаций |
+| `REST_BASIC_AUTH_USER` / `PASSWORD` | — | Учётные данные `shopId` / секретный ключ ЮKassa для REST API v3 |
+
+---
+
+## Скриншоты интерфейса
+
+> Раздел для финальных скриншотов живого стенда `https://yookassa.ruka.me/ui` после деплоя на Dokploy.
+
+<!-- TODO: после финального деплоя на https://yookassa.ruka.me добавить скриншоты в docs/assets/screens/ -->
+<!--
+| Обзор и экономия токенов | Каталог Official MCP + OpenAPI |
+| --- | --- |
+| ![Обзор](docs/assets/screens/01-dashboard.png) | ![Каталог](docs/assets/screens/02-catalog.png) |
+
+| Песочница Plan DSL и Dry-Run | Мастер агентов RBAC и очередь HITL |
+| --- | --- |
+| ![Песочница](docs/assets/screens/03-sandbox-dry-run.png) | ![Агенты и HITL](docs/assets/screens/04-agents-hitl.png) |
+-->
 
 ---
 
 ## Структура проекта
 
 ```text
-yookassa/
+yookassa-mcp-gateway/
 ├── gateway/
-    ├── config.py        # Конфигурация из окружения и заголовки авторизации
-    ├── compiler.py      # Парсинг OpenAPI 3.0/3.1 и компиляция операций в память
-    ├── actions.py       # Хранилище (ActionStore) и модель кастомных действий
-    ├── upstream.py      # Streamable HTTP мост к официальному MCP ЮKassa
-    ├── policy.py        # Политика рисков и очередь подтверждений (HITL)
-    ├── scopes.py        # Мультиагентные роли (analyst/support/admin) и реестр ключей
-    ├── storage.py       # SQLite WAL персистентность (/data/gateway.db)
-    ├── security.py      # Админ-ключ, CIDR/секрет вебхуков, rate-limiter, ASGI middleware
-    ├── packs.py         # Стартовые бизнес-пакеты действий (shop_starter, yookassa_pro)
-    ├── webhooks.py      # Правила и обработчик входящих вебхуков ЮKassa
-    ├── metrics.py       # Детерминированный подсчёт экономии токенов (по агентам и всего)
-    ├── watcher.py       # CatalogManager и фоновый polling OpenAPI (ETag / SHA-256)
-    ├── registry.py      # Единый реестр (ретраи GET, DuplicateGuard, подсказки ошибок)
-    ├── codemode.py      # Гибридный поиск (regex/фильтры + песочница Pydantic Monty)
-    ├── executor.py      # Процессор планов execute(plan) и dry_run-анализатор
-    ├── ui/index.html    # Веб-дашборд (маппинг, dry-run, паки, роли, вебхуки, HITL)
-    └── main.py          # FastMCP + HTTP API (/ui, /ready, /metrics, /packs, /roles, /webhooks)
-├── deploy/
-│   ├── nginx-yookassa-mcp.conf # Готовый HTTPS (443) конфиг для отдельного Nginx-контейнера
-│   └── deploy.sh               # Интерактивный скрипт деплоя проекта в 1 команду
-├── Dockerfile                  # Multi-stage продакшен-образ (non-root appuser + HEALTHCHECK)
-├── docker-compose.yml          # Только наш проект (gateway + том /data + профиль demo)
-├── .env.prod.example           # Шаблон окружения для VPS
+│   ├── main.py          # FastMCP (/mcp), HTTP API (/api/dashboard, /ready, /skill, /webhooks)
+│   ├── config.py        # Конфигурация из окружения, DEMO_MODE и заголовки авторизации
+│   ├── compiler.py      # Парсинг OpenAPI 3.0/3.1 и компиляция 36/36 операций в память
+│   ├── watcher.py       # CatalogManager, фоновый polling (ETag/SHA-256) и OpenAPI Overlay
+│   ├── upstream.py      # Streamable HTTP мост к официальному MCP ЮKassa (/hackathon)
+│   ├── registry.py      # Единый реестр инструментов, ретраи GET, DuplicateGuard
+│   ├── codemode.py      # Гибридный поиск: серверные фильтры/regex + песочница Monty
+│   ├── executor.py      # Процессор планов Plan DSL ($ref, for_each, when) и Dry-Run
+│   ├── actions.py       # Хранилище (ActionStore) кастомных действий продавца
+│   ├── accounts.py      # Реестр аккаунтов мерчантов (изоляция сценариев и метрик)
+│   ├── scopes.py        # RBAC-роли, SHA-256 хэши токенов (_by_token_hash), лимиты сумм
+│   ├── policy.py        # Политика рисков HITL и атомарная очередь подтверждений
+│   ├── packs.py         # 1-клик бизнес-паки (yookassa_hackathon_pro, yookassa_pro, ...)
+│   ├── webhooks.py      # Правила и движок авто-запуска по вебхукам ЮKassa
+│   ├── storage.py       # SQLite WAL персистентность (/data/gateway.db)
+│   ├── security.py      # X-Admin-Key, CIDR/CF-Connecting-IP вебхуков, rate-limiter
+│   ├── metrics.py       # Детерминированная телеметрия экономии токенов по аккаунтам
+│   └── ui/index.html    # Веб-дашборд (5 разделов в стиле ЮKassa)
 ├── skills/
 │   └── yookassa-mcp-gateway/
-│       └── SKILL.md     # Готовый скачиваемый Skill для ИИ-агентов продавца
-├── mock_api/
-│   └── main.py          # Локальный платёжный FastAPI с динамическими демо-маршрутами
+│       └── SKILL.md     # Готовый Agent Skill (отдаётся через GET /skill и gateway://skill)
+├── scripts/
+│   ├── benchmark_tokens.py  # Автономный воспроизводимый бенчмарк экономии токенов
+│   └── demo.py              # Самодостаточная демонстрация всех сценариев без LLM
+├── specs/
+│   └── yookassa.yaml    # Внешняя спецификация REST API v3 ЮKassa (36 операций)
 ├── agent/
 │   └── main.py          # CLI-агент (OpenAI-compatible + MCP Client, REPL, --verbose)
-├── scripts/
-│   └── demo.py          # Самодостаточная демонстрация всех возможностей без LLM
-├── specs/
-│   └── yookassa.yaml    # Официальная OpenAPI-спецификация ЮKassa (36 операций)
+├── mock_api/
+│   └── main.py          # Локальный демо-API с динамическими маршрутами для тестов
+├── deploy/
+│   ├── vps/             # Готовый docker-compose.ghcr.yml и update.sh для VPS
+│   ├── deploy.sh        # Скрипт сборки и запуска на сервере
+│   └── nginx-yookassa-mcp.conf
 ├── docs/
-│   ├── ARCHITECTURE.md            # Детальная архитектура модулей и безопасность
-│   ├── PRODUCTION_ARCHITECTURE.md # Топология на VPS, модель угроз и деплой
-│   └── PLAN_DSL.md                # Справочник конфигурации планов execute(plan)
+│   ├── assets/          # SVG-баннер, схема архитектуры и карта ролей в стиле ЮKassa
+│   ├── ARCHITECTURE.md  # Внутренняя архитектура модулей и модель безопасности
+│   ├── PLAN_DSL.md      # Справочник декларативных планов execute(plan)
+│   ├── PITCH.md         # Сценарий 3-минутного питча, структура 10 слайдов и Q&A жюри
+│   └── PRODUCTION_ARCHITECTURE.md
 ├── tests/               # Модульные и интеграционные тесты (pytest)
-├── Makefile             # Удобные команды запуска и проверки
+├── Dockerfile           # Multi-stage образ (non-root + HEALTHCHECK /ready)
+├── docker-compose.yml   # Локальный Docker-запуск
+├── LICENSE              # MIT License
+└── Makefile
 ```
+
+---
+
+## Лицензия
+
+Проект распространяется под лицензией [MIT](LICENSE) (`Copyright (c) 2026 Team pencil / YooGate MCP`).
