@@ -52,6 +52,12 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/openapi.json', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      start_period: 5s
+      retries: 4
 
 volumes:
   gateway_data:
