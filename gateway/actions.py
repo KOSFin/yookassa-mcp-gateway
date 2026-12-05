@@ -9,6 +9,11 @@ from pathlib import Path
 from typing import Any
 
 ACTION_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$")
+DEFAULT_ACCOUNT_ID = "shop_1551443"
+DEMO_ACCOUNTS: tuple[dict[str, str], ...] = (
+    {"id": "shop_1551443", "label": "Магазин #1551443 (Песочница ЮKassa)"},
+    {"id": "shop_2049102", "label": "Кофейня #2049102 (Второй аккаунт)"},
+)
 
 
 def _utc_now_iso() -> str:
@@ -23,6 +28,7 @@ class CustomAction:
     input_schema: dict[str, Any]
     plan: dict[str, Any]
     created_at: str = ""
+    account_id: str = DEFAULT_ACCOUNT_ID
 
     def __post_init__(self) -> None:
         if not ACTION_NAME_RE.fullmatch(self.name):
@@ -33,6 +39,8 @@ class CustomAction:
             raise ValueError("Action description must not be empty")
         if not self.created_at:
             object.__setattr__(self, "created_at", _utc_now_iso())
+        clean_acc = str(self.account_id or DEFAULT_ACCOUNT_ID).strip() or DEFAULT_ACCOUNT_ID
+        object.__setattr__(self, "account_id", clean_acc)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -42,6 +50,7 @@ class CustomAction:
             "input_schema": self.input_schema,
             "plan": self.plan,
             "created_at": self.created_at,
+            "account_id": self.account_id,
         }
 
     @classmethod
@@ -55,6 +64,7 @@ class CustomAction:
             input_schema=dict(data.get("input_schema") or {}),
             plan=dict(data.get("plan") or {}),
             created_at=str(data.get("created_at") or _utc_now_iso()),
+            account_id=str(data.get("account_id") or DEFAULT_ACCOUNT_ID),
         )
 
 
@@ -94,3 +104,14 @@ class ActionStore:
             return False
         target.unlink()
         return True
+
+    def clear_all(self) -> int:
+        if not self.directory.exists():
+            return 0
+        removed = 0
+        for path in self.directory.glob("*.json"):
+            if path.name.startswith(("_", ".")):
+                continue
+            path.unlink()
+            removed += 1
+        return removed

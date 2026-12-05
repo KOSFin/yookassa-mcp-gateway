@@ -600,3 +600,187 @@ def test_actionable_errors_duplicate_guard_get_retry_and_response_truncation():
             assert explicit["id"].startswith("pay-")
 
     asyncio.run(check())
+
+
+def test_custom_roles_per_key_scopes_and_account_isolation():
+    async def check():
+        demo = create_demo_api()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            async with serve(demo) as api_url:
+                cfg = GatewayConfig(
+                    openapi_source=api_url + "/openapi.json",
+                    rest_base_url=api_url,
+                    poll_interval_secs=0,
+                    data_dir=tmpdir,
+                )
+                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http:
+                    # 1. Create custom role `cashier`
+                    role_res = (
+                        await http.post(
+                            gw_url + "/roles",
+                            json={
+                                "name": "cashier",
+                                "label": "Кассир",
+                                "description": "Только платежи до 5000 коп.",
+                                "allowed_methods": ["GET", "POST"],
+                                "allowed_tools": ["list_payments", "create_payment", "get_payment"],
+                                "denied_tools": ["create_refund"],
+                                "can_save_actions": False,
+                                "max_amount_minor": 5000,
+                            },
+                        )
+                    ).raise_for_status().json()
+                    assert role_res["role"]["name"] == "cashier"
+                    assert role_res["role"]["builtin"] is False
+
+                    # 2. Save isolated custom actions for shop_1551443 vs shop_2049102
+                    (
+                        await http.post(
+                            gw_url + "/api/actions",
+                            json={
+                                "name": "shop1_action",
+                                "description": "Action for shop 1",
+                                "account_id": "shop_1551443",
+                                "input_schema": {"type": "object", "properties": {}},
+                                "plan": {"steps": [{"id": "l", "tool": "list_payments", "arguments": {}}], "return": ["l"]},
+                            },
+                        )
+                    ).raise_for_status()
+                    (
+                        await http.post(
+                            gw_url + "/api/actions",
+                            json={
+                                "name": "shop2_action",
+                                "description": "Action for shop 2",
+                                "account_id": "shop_2049102",
+                                "input_schema": {"type": "object", "properties": {}},
+                                "plan": {"steps": [{"id": "l", "tool": "list_payments", "arguments": {}}], "return": ["l"]},
+                            },
+                        )
+                    ).raise_for_status()
+
+                    # 3. Issue key for `cashier` on shop_1551443 with extra per-key deny on `get_payment`
+                    cashier = (
+                        await http.post(
+                            gw_url + "/agents",
+                            json={
+                                "name": "Касса-1",
+                                "role": "cashier",
+                                "account_id": "shop_1551443",
+                                "denied_tools": ["get_payment"],
+                            },
+                        )
+                    ).raise_for_status().json()
+                    cashier_tok = cashier["token"]
+
+                    async with Client(gw_url + "/mcp", auth=cashier_tok) as cmcp:
+                        res = await call(cmcp, "search", {})
+                        names = {t["name"] for t in res["result"]}
+                        assert names == {"list_payments", "create_payment", "shop1_action"}
+                        assert "get_payment" not in names
+                        assert "create_refund" not in names
+                        assert "shop2_action" not in names
+
+                        # Under limit succeeds
+                        ok_pay = await call(
+                            cmcp,
+                            "execute",
+                            {"plan": {"steps": [{"id": "p", "tool": "create_payment", "arguments": {"body": {"amount": 3000, "description": "Coffee"}}}], "return": ["p"]}},
+                        )
+                        assert ok_pay["p"]["amount"] == 3000
+
+                        # Over limit rejected
+                        with pytest.raises(Exception, match="превышает лимит"):
+                            await call(
+                                cmcp,
+                                "execute",
+                                {"plan": {"steps": [{"id": "p", "tool": "create_payment", "arguments": {"body": {"amount": 6000, "description": "Too big"}}}], "return": ["p"]}},
+                            )
+
+                        # Cross-account action blocked
+                        with pytest.raises(Exception, match="Unknown tool"):
+                            await call(
+                                cmcp,
+                                "execute",
+                                {"plan": {"steps": [{"id": "s2", "tool": "shop2_action", "arguments": {}}], "return": ["s2"]}},
+                            )
+
+                    # 4. Admin agent bound to shop_2049102 sees ONLY shop2_action among Custom tools
+                    adm2 = (
+                        await http.post(
+                            gw_url + "/agents",
+                            json={"name": "Кофейня-бот", "role": "admin", "account_id": "shop_2049102"},
+                        )
+                    ).raise_for_status().json()
+                    async with Client(gw_url + "/mcp", auth=adm2["token"]) as a2mcp:
+                        custom2 = [t["name"] for t in (await call(a2mcp, "search", {"tag": "Custom"}))["result"]]
+                        assert custom2 == ["shop2_action"]
+
+    asyncio.run(check())
+
+
+def test_dynamic_openapi_overlay_and_full_admin_reset():
+    async def check():
+        demo = create_demo_api()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            async with serve(demo) as api_url:
+                cfg = GatewayConfig(
+                    openapi_source=api_url + "/openapi.json",
+                    rest_base_url=api_url,
+                    poll_interval_secs=0,
+                    data_dir=tmpdir,
+                )
+                async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http, Client(gw_url + "/mcp") as mcp:
+                    # 1. Dynamically add an OpenAPI operation through overlay
+                    ov = (
+                        await http.post(
+                            gw_url + "/openapi/custom",
+                            json={
+                                "method": "POST",
+                                "path": "/promo/apply",
+                                "operation_id": "promo_apply",
+                                "summary": "Применить промокод к заказу",
+                                "tag": "Promo",
+                                "body_fields": [{"name": "code", "type": "string", "required": True}],
+                            },
+                        )
+                    ).raise_for_status().json()
+                    assert ov["entry"]["operation_id"] == "promo_apply"
+
+                    mapping = (await http.get(gw_url + "/mapping")).raise_for_status().json()
+                    promo_item = next(i for i in mapping["items"] if i["name"] == "promo_apply")
+                    assert promo_item["is_new"] is True
+                    assert promo_item["is_overlay"] is True
+
+                    found = await call(mcp, "search", {"query": "promo_apply"})
+                    assert [t["name"] for t in found["result"]] == ["promo_apply"]
+
+                    # 2. Add role, agent, custom action, webhook rule, HITL approval & metrics events
+                    (await http.post(gw_url + "/roles", json={"name": "temp_role", "label": "Temp", "allowed_methods": ["GET"]})).raise_for_status()
+                    (await http.post(gw_url + "/agents", json={"name": "temp-bot", "role": "temp_role"})).raise_for_status()
+                    (await http.post(gw_url + "/packs/shop_starter/install")).raise_for_status()
+                    (await http.post(gw_url + "/webhooks/rules", json={"event": "payment.waiting_for_capture", "action_name": "capture_if_pending", "argument_mapping": {"payment_id": "object.id"}})).raise_for_status()
+                    (await http.post(gw_url + "/policy", json={"enabled": True, "amount_threshold": 5000})).raise_for_status()
+                    await call(mcp, "execute", {"plan": {"steps": [{"id": "r", "tool": "create_refund", "arguments": {"body": {"payment_id": "demo-1", "reason": "x"}}}], "return": ["r"]}})
+
+                    # 3. Full factory reset
+                    reset_res = (await http.post(gw_url + "/admin/reset")).raise_for_status().json()
+                    assert reset_res["reset"] is True
+                    assert reset_res["openapi_tools"] == 7
+
+                    assert (await http.get(gw_url + "/openapi/custom")).raise_for_status().json()["items"] == []
+                    assert (await http.get(gw_url + "/actions")).raise_for_status().json()["count"] == 0
+                    assert (await http.get(gw_url + "/agents")).raise_for_status().json()["agents"] == []
+                    assert [r["name"] for r in (await http.get(gw_url + "/roles")).raise_for_status().json()["roles"]] == ["admin", "support", "analyst"]
+                    assert (await http.get(gw_url + "/webhooks/rules")).raise_for_status().json()["rules"] == []
+                    assert (await http.get(gw_url + "/approvals")).raise_for_status().json()["approvals"] == []
+                    assert (await http.get(gw_url + "/metrics")).raise_for_status().json()["totals"]["total_mcp_calls"] == 0
+
+                # 4. Restart gateway on same DATA_DIR -> confirm reset persisted in SQLite & disk
+                async with serve(create_gateway(config=cfg)) as gw_url2, httpx.AsyncClient() as http2:
+                    assert (await http2.get(gw_url2 + "/openapi/custom")).raise_for_status().json()["items"] == []
+                    assert (await http2.get(gw_url2 + "/actions")).raise_for_status().json()["count"] == 0
+                    assert (await http2.get(gw_url2 + "/agents")).raise_for_status().json()["agents"] == []
+                    assert len((await http2.get(gw_url2 + "/roles")).raise_for_status().json()["roles"]) == 3
+
+    asyncio.run(check())

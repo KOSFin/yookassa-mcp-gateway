@@ -135,6 +135,12 @@ class WebhookEngine:
     def list_deliveries(self) -> list[dict[str, Any]]:
         return list(self._deliveries)
 
+    def clear_all(self) -> None:
+        self._rules.clear()
+        self._deliveries.clear()
+        if self.rules_path is not None and self.rules_path.exists():
+            self.rules_path.unlink()
+
     async def process_webhook(
         self,
         payload: dict[str, Any],

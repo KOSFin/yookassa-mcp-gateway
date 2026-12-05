@@ -385,6 +385,11 @@ class ToolRegistry:
     def remove_action(self, name: str) -> bool:
         return self._custom_actions.pop(name, None) is not None
 
+    def clear_actions(self) -> int:
+        count = len(self._custom_actions)
+        self._custom_actions.clear()
+        return count
+
     def catalog_summary(self) -> list[dict[str, Any]]:
         return [
             {

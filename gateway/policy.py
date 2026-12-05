@@ -214,6 +214,10 @@ class ApprovalStore:
     def pending_count(self) -> int:
         return sum(1 for item in self._items if item.status == "pending")
 
+    def clear_all(self) -> None:
+        self._items.clear()
+        self._by_id.clear()
+
     def approve(self, approval_id: str) -> PendingApproval:
         item = self._by_id.get(approval_id)
         if item is None:

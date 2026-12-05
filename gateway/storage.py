@@ -1,4 +1,4 @@
-"""Lightweight SQLite (WAL) persistence for agents, HITL approvals, policy, metrics, and webhooks."""
+"""Lightweight SQLite (WAL) persistence for agents, roles, HITL approvals, policy, metrics, and webhooks."""
 
 from __future__ import annotations
 
@@ -20,6 +20,11 @@ class GatewayStorage:
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 
+    def _ensure_column(self, table: str, column: str, ddl: str) -> None:
+        cols = {row["name"] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+        if column not in cols:
+            self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+
     def _init_schema(self) -> None:
         with self._lock, self._conn:
             self._conn.execute("PRAGMA journal_mode=WAL;")
@@ -33,7 +38,30 @@ class GatewayStorage:
                     role TEXT NOT NULL,
                     token_hash TEXT NOT NULL UNIQUE,
                     token_preview TEXT NOT NULL,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    account_id TEXT NOT NULL DEFAULT 'shop_1551443',
+                    allowed_tools_json TEXT NOT NULL DEFAULT '[]',
+                    denied_tools_json TEXT NOT NULL DEFAULT '[]',
+                    max_amount_minor INTEGER
+                )
+                """
+            )
+            self._ensure_column("agents", "account_id", "account_id TEXT NOT NULL DEFAULT 'shop_1551443'")
+            self._ensure_column("agents", "allowed_tools_json", "allowed_tools_json TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column("agents", "denied_tools_json", "denied_tools_json TEXT NOT NULL DEFAULT '[]'")
+            self._ensure_column("agents", "max_amount_minor", "max_amount_minor INTEGER")
+
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS custom_roles (
+                    name TEXT PRIMARY KEY,
+                    label TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    allowed_methods_json TEXT NOT NULL,
+                    allowed_tools_json TEXT NOT NULL,
+                    denied_tools_json TEXT NOT NULL,
+                    can_save_actions INTEGER NOT NULL,
+                    max_amount_minor INTEGER
                 )
                 """
             )
@@ -110,6 +138,94 @@ class GatewayStorage:
         with self._lock:
             self._conn.close()
 
+    def reset_all(self) -> None:
+        """Erase all persisted runtime state (agents, custom roles, approvals, policy, metrics, webhooks)."""
+        with self._lock, self._conn:
+            for table in (
+                "agents",
+                "custom_roles",
+                "approvals",
+                "policy_state",
+                "audit_events",
+                "metrics_counters",
+                "webhook_deliveries",
+            ):
+                self._conn.execute(f"DELETE FROM {table}")
+
+    # --- Custom Roles ---
+
+    def save_custom_role(
+        self,
+        *,
+        name: str,
+        label: str,
+        description: str,
+        allowed_methods: list[str],
+        allowed_tools: list[str],
+        denied_tools: list[str],
+        can_save_actions: bool,
+        max_amount_minor: int | None,
+    ) -> None:
+        with self._lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO custom_roles (
+                    name, label, description, allowed_methods_json,
+                    allowed_tools_json, denied_tools_json, can_save_actions, max_amount_minor
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    label = excluded.label,
+                    description = excluded.description,
+                    allowed_methods_json = excluded.allowed_methods_json,
+                    allowed_tools_json = excluded.allowed_tools_json,
+                    denied_tools_json = excluded.denied_tools_json,
+                    can_save_actions = excluded.can_save_actions,
+                    max_amount_minor = excluded.max_amount_minor
+                """,
+                (
+                    name,
+                    label,
+                    description,
+                    json.dumps(allowed_methods, ensure_ascii=False),
+                    json.dumps(allowed_tools, ensure_ascii=False),
+                    json.dumps(denied_tools, ensure_ascii=False),
+                    1 if can_save_actions else 0,
+                    max_amount_minor,
+                ),
+            )
+
+    def delete_custom_role(self, name: str) -> bool:
+        with self._lock, self._conn:
+            cur = self._conn.execute("DELETE FROM custom_roles WHERE name = ?", (name,))
+            return cur.rowcount > 0
+
+    def load_custom_roles(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT name, label, description, allowed_methods_json,
+                       allowed_tools_json, denied_tools_json, can_save_actions, max_amount_minor
+                FROM custom_roles
+                ORDER BY rowid ASC
+                """
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            out.append(
+                {
+                    "name": row["name"],
+                    "label": row["label"],
+                    "description": row["description"],
+                    "allowed_methods": json.loads(row["allowed_methods_json"]),
+                    "allowed_tools": json.loads(row["allowed_tools_json"]),
+                    "denied_tools": json.loads(row["denied_tools_json"]),
+                    "can_save_actions": bool(row["can_save_actions"]),
+                    "max_amount_minor": row["max_amount_minor"],
+                }
+            )
+        return out
+
     # --- Agents (hashed tokens only) ---
 
     def save_agent(
@@ -121,14 +237,32 @@ class GatewayStorage:
         token_hash: str,
         token_preview: str,
         created_at: str,
+        account_id: str = "shop_1551443",
+        allowed_tools: list[str] | None = None,
+        denied_tools: list[str] | None = None,
+        max_amount_minor: int | None = None,
     ) -> None:
         with self._lock, self._conn:
             self._conn.execute(
                 """
-                INSERT OR REPLACE INTO agents (id, name, role, token_hash, token_preview, created_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT OR REPLACE INTO agents (
+                    id, name, role, token_hash, token_preview, created_at,
+                    account_id, allowed_tools_json, denied_tools_json, max_amount_minor
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (agent_id, name, role, token_hash, token_preview, created_at),
+                (
+                    agent_id,
+                    name,
+                    role,
+                    token_hash,
+                    token_preview,
+                    created_at,
+                    account_id,
+                    json.dumps(allowed_tools or [], ensure_ascii=False),
+                    json.dumps(denied_tools or [], ensure_ascii=False),
+                    max_amount_minor,
+                ),
             )
 
     def delete_agent(self, agent_id: str) -> bool:
@@ -136,12 +270,32 @@ class GatewayStorage:
             cur = self._conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
             return cur.rowcount > 0
 
-    def load_agents(self) -> list[dict[str, str]]:
+    def load_agents(self) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, name, role, token_hash, token_preview, created_at FROM agents ORDER BY rowid ASC"
+                """
+                SELECT id, name, role, token_hash, token_preview, created_at,
+                       account_id, allowed_tools_json, denied_tools_json, max_amount_minor
+                FROM agents ORDER BY rowid ASC
+                """
             ).fetchall()
-        return [dict(row) for row in rows]
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            out.append(
+                {
+                    "id": row["id"],
+                    "name": row["name"],
+                    "role": row["role"],
+                    "token_hash": row["token_hash"],
+                    "token_preview": row["token_preview"],
+                    "created_at": row["created_at"],
+                    "account_id": row["account_id"] or "shop_1551443",
+                    "allowed_tools": json.loads(row["allowed_tools_json"] or "[]"),
+                    "denied_tools": json.loads(row["denied_tools_json"] or "[]"),
+                    "max_amount_minor": row["max_amount_minor"],
+                }
+            )
+        return out
 
     # --- HITL policy & approvals ---
 

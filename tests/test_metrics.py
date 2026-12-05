@@ -85,7 +85,14 @@ def test_live_metrics_and_mapping_endpoints():
                 assert m["totals"]["save_action_calls"] == 1
                 assert m["totals"]["total_rest_calls"] == 2
                 assert m["totals"]["llm_roundtrips_saved"] == 1
-                assert m["totals"]["net_tokens_saved"] >= 0
+                assert m["totals"]["naive_session_tokens"] == 2 * m["comparison"]["naive_tokens"]
+                expected_gw = (
+                    (m["totals"]["search_filter_calls"] + m["totals"]["search_code_calls"] + m["totals"]["execute_calls"])
+                    * m["comparison"]["gateway_tokens"]
+                    + m["totals"]["actual_search_tokens_spent"]
+                )
+                assert m["totals"]["gateway_session_tokens"] == expected_gw
+                assert m["totals"]["net_tokens_saved"] == max(0, m["totals"]["naive_session_tokens"] - expected_gw)
                 assert len(m["events"]) == 3
 
                 mapping = (await http.get(gw_url + "/mapping")).raise_for_status().json()

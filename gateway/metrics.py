@@ -13,7 +13,9 @@ if TYPE_CHECKING:
     from gateway.registry import ToolRegistry
     from gateway.storage import GatewayStorage
 
-_TOKEN_CHUNK = re.compile(r"[A-Za-zА-Яа-яёЁ0-9_]+|[^\s\w]")
+_LATIN_OR_NUM = re.compile(r"^[A-Za-z0-9_]+$")
+_CYRILLIC = re.compile(r"^[А-Яа-яёЁ]+$")
+_TOKEN_CHUNK = re.compile(r"[A-Za-z0-9_]+|[А-Яа-яёЁ]+|[^\s\w]{1,3}")
 
 
 def _utc_now_iso() -> str:
@@ -27,7 +29,15 @@ def estimate_tokens(data: Any) -> tuple[int, int]:
     except (TypeError, ValueError):
         text = str(data)
     utf8_bytes = len(text.encode("utf-8"))
-    tokens = sum(max(1, (len(tok) + 3) // 4) for tok in _TOKEN_CHUNK.findall(text))
+    tokens = 0
+    for tok in _TOKEN_CHUNK.findall(text):
+        if _LATIN_OR_NUM.match(tok):
+            tokens += max(1, (len(tok) + 3) // 4)
+        elif _CYRILLIC.match(tok):
+            tokens += max(1, (len(tok) + 1) // 2)
+        else:
+            # Grouped JSON punctuation (e.g. `":{"` or `"},`) -> 1 token in modern BPE tokenizers
+            tokens += 1
     return utf8_bytes, tokens
 
 
@@ -254,24 +264,45 @@ class GatewayMetrics:
             }
         )
 
+    def reset(self) -> None:
+        self._events.clear()
+        self.search_filter_calls = 0
+        self.search_code_calls = 0
+        self.execute_calls = 0
+        self.save_action_calls = 0
+        self.reload_calls = 0
+        self.total_rest_calls = 0
+        self.llm_roundtrips_saved = 0
+        self.actual_search_tokens_spent = 0
+        self.schema_overhead_saved_tokens = 0
+        self.roundtrip_overhead_saved_tokens = 0
+        if self._storage is not None:
+            self._storage.save_counters(
+                {
+                    "search_filter_calls": 0,
+                    "search_code_calls": 0,
+                    "execute_calls": 0,
+                    "save_action_calls": 0,
+                    "reload_calls": 0,
+                    "total_rest_calls": 0,
+                    "llm_roundtrips_saved": 0,
+                    "actual_search_tokens_spent": 0,
+                    "schema_overhead_saved_tokens": 0,
+                    "roundtrip_overhead_saved_tokens": 0,
+                }
+            )
+
     def snapshot(
         self,
         registry: ToolRegistry,
         gateway_tools_schema: list[dict[str, Any]],
     ) -> dict[str, Any]:
         comp = self.catalog_comparison(registry, gateway_tools_schema)
-        net_saved = max(
-            0,
-            self.schema_overhead_saved_tokens
-            + self.roundtrip_overhead_saved_tokens
-            - self.actual_search_tokens_spent,
-        )
-        total_mcp_calls = (
-            self.search_filter_calls
-            + self.search_code_calls
-            + self.execute_calls
-            + self.save_action_calls
-        )
+        naive_session_tokens = self.total_rest_calls * comp["naive_tokens"]
+        gateway_rounds = self.search_filter_calls + self.search_code_calls + self.execute_calls
+        gateway_session_tokens = gateway_rounds * comp["gateway_tokens"] + self.actual_search_tokens_spent
+        net_saved = max(0, naive_session_tokens - gateway_session_tokens)
+        total_mcp_calls = gateway_rounds + self.save_action_calls
         return {
             "comparison": comp,
             "totals": {
@@ -283,15 +314,18 @@ class GatewayMetrics:
                 "reload_calls": self.reload_calls,
                 "total_rest_calls": self.total_rest_calls,
                 "llm_roundtrips_saved": self.llm_roundtrips_saved,
+                "naive_session_tokens": naive_session_tokens,
+                "gateway_session_tokens": gateway_session_tokens,
                 "schema_overhead_saved_tokens": self.schema_overhead_saved_tokens,
                 "roundtrip_overhead_saved_tokens": self.roundtrip_overhead_saved_tokens,
                 "actual_search_tokens_spent": self.actual_search_tokens_spent,
                 "net_tokens_saved": net_saved,
             },
             "formula_note": (
-                "Оценка токенов считается детерминированно по компактному JSON (BPE-аппроксимация ~4 байта/слово на токен). "
-                "Чистая экономия = (экономия на отказе от полного tools/list в каждом раунде) "
-                "+ (сэкономленные раунды LLM × размер полного каталога) − (фактически потраченные токены на ответы search)."
+                "Токены считаются по BPE-модели (~4 латинских символа или ~2 кириллических на токен; групповая пунктуация JSON — 1 токен). "
+                "Без шлюза (naive_session_tokens) на каждый из N REST-вызовов LLM отправляет весь tools/list (N × naive_tokens). "
+                "Со шлюзом (gateway_session_tokens) LLM видит только 3 инструмента в каждом раунде search/execute + ответы search. "
+                "Чистая экономия (net_tokens_saved) = naive_session_tokens − gateway_session_tokens."
             ),
             "events": list(self._events),
         }

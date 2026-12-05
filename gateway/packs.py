@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
-from gateway.actions import ActionStore, CustomAction
+from gateway.actions import DEFAULT_ACCOUNT_ID, ActionStore, CustomAction
 
 if TYPE_CHECKING:
     from gateway.registry import ToolRegistry
@@ -243,9 +243,13 @@ PACKS: tuple[ActionPack, ...] = (
 PACKS_BY_ID: dict[str, ActionPack] = {pack.id: pack for pack in PACKS}
 
 
-def list_packs(registry: ToolRegistry) -> list[dict[str, Any]]:
+def list_packs(registry: ToolRegistry, account_id: str | None = None) -> list[dict[str, Any]]:
     available = {t.name for t in registry.list()}
-    installed_custom = {a.name for a in registry.list_actions()}
+    installed_custom = {
+        a.name
+        for a in registry.list_actions()
+        if account_id is None or a.account_id == account_id
+    }
     out: list[dict[str, Any]] = []
     for pack in PACKS:
         missing = sorted(pack.required_tools() - available)
@@ -277,6 +281,8 @@ def install_pack(
     pack_id: str,
     registry: ToolRegistry,
     store: ActionStore | None = None,
+    *,
+    account_id: str = DEFAULT_ACCOUNT_ID,
 ) -> dict[str, Any]:
     pack = PACKS_BY_ID.get(pack_id)
     if pack is None:
@@ -289,11 +295,13 @@ def install_pack(
             f"Пакет '{pack_id}' несовместим с текущим OpenAPI. Отсутствуют операции: {', '.join(missing)}"
         )
 
+    clean_acc = str(account_id or DEFAULT_ACCOUNT_ID).strip() or DEFAULT_ACCOUNT_ID
     installed: list[str] = []
-    for action in pack.actions:
+    for raw_action in pack.actions:
+        action = replace(raw_action, account_id=clean_acc)
         registry.register_action(action)
         if store is not None:
             store.save(action)
         installed.append(action.name)
 
-    return {"pack_id": pack_id, "installed": installed, "count": len(installed)}
+    return {"pack_id": pack_id, "account_id": clean_acc, "installed": installed, "count": len(installed)}
