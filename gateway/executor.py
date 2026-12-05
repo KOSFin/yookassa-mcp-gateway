@@ -1,16 +1,20 @@
-"""Validate declarative multi-action plans and resolve references, templates, loops, and conditions."""
+"""Validate declarative multi-action plans and resolve references, templates, loops, inputs, and conditions."""
+
+from __future__ import annotations
 
 import json
 import re
-from typing import Annotated, Any, Iterator, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Iterator, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationInfo, field_validator, model_validator
 
-from gateway.registry import ToolRegistry
+if TYPE_CHECKING:
+    from gateway.registry import ToolRegistry
 
 MAX_STEPS = 50
 MAX_FOREACH_ITEMS = 50
 MAX_TOTAL_CALLS = 100
+MAX_ACTION_DEPTH = 4
 
 StepID = Annotated[str, Field(pattern=r"^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$")]
 _TEMPLATE_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
@@ -24,7 +28,7 @@ def _parse_dotted_path(path: str, label: str = "$ref") -> list[str]:
 
 
 def _parse_template_placeholders(template: str) -> Iterator[tuple[str, str]]:
-    """Yield ('item', sub_path) or ('step', dotted_path) for each placeholder in template."""
+    """Yield ('item'|'input'|'step', path) for each placeholder in template."""
     for match in _TEMPLATE_PLACEHOLDER.finditer(template):
         expr = match.group(1)
         if expr == "@item":
@@ -33,13 +37,17 @@ def _parse_template_placeholders(template: str) -> Iterator[tuple[str, str]]:
             sub = expr[len("@item.") :]
             _parse_dotted_path(sub, "@item")
             yield ("item", sub)
+        elif expr.startswith("@input."):
+            sub = expr[len("@input.") :]
+            _parse_dotted_path(sub, "@input")
+            yield ("input", sub)
         else:
             _parse_dotted_path(expr, "$template")
             yield ("step", expr)
 
 
 def _walk_expressions(value: JsonValue) -> Iterator[tuple[str, Any]]:
-    """Yield ('ref', segments) or ('item', sub_path) or ('template', template_str)."""
+    """Yield ('ref'|'item'|'input'|'template', payload)."""
     if isinstance(value, dict):
         if "$ref" in value:
             if not set(value).issubset({"$ref", "default"}):
@@ -56,6 +64,14 @@ def _walk_expressions(value: JsonValue) -> Iterator[tuple[str, Any]]:
             if item_path != "":
                 _parse_dotted_path(item_path, "$item")
             yield ("item", item_path)
+            if "default" in value:
+                yield from _walk_expressions(value["default"])
+        elif "$input" in value:
+            if not set(value).issubset({"$input", "default"}):
+                raise ValueError('An $input object may only contain "$input" and optional "default"')
+            input_path = value["$input"]
+            _parse_dotted_path(input_path, "$input")
+            yield ("input", input_path)
             if "default" in value:
                 yield from _walk_expressions(value["default"])
         elif "$template" in value:
@@ -101,9 +117,9 @@ class WhenCondition(BaseModel):
         if len(ops) != 1:
             raise ValueError('when must specify exactly one operator: "eq", "neq", "in", or "exists"')
         if "in_values" in ops and self.in_values is None:
-            raise ValueError('when.in must be a list of values')
+            raise ValueError("when.in must be a list of values")
         if "exists" in ops and not isinstance(self.exists, bool):
-            raise ValueError('when.exists must be a boolean')
+            raise ValueError("when.exists must be a boolean")
         return self
 
 
@@ -115,7 +131,8 @@ class Step(BaseModel):
         default_factory=dict,
         description=(
             'Arguments from the tool input schema. Supports {"$ref":"step.field"}, '
-            '{"$item":"field"} inside for_each, and {"$template":"text {step.field}"}.'
+            '{"$item":"field"} inside for_each, {"$input":"param"} in custom actions, '
+            'and {"$template":"text {step.field}"}.'
         ),
     )
     when: WhenCondition | None = None
@@ -130,7 +147,8 @@ class Plan(BaseModel):
     on_error: Literal["stop", "continue"] = "stop"
 
     @model_validator(mode="after")
-    def check_dependencies(self) -> "Plan":
+    def check_dependencies(self, info: ValidationInfo) -> "Plan":
+        input_keys: set[str] | None = (info.context or {}).get("input_keys")
         completed: set[str] = set()
         for step in self.steps:
             if step.id in completed:
@@ -150,10 +168,22 @@ class Plan(BaseModel):
                 elif kind == "item":
                     if step.for_each is None:
                         raise ValueError("$item can only be used in a step with for_each")
+                elif kind == "input":
+                    if input_keys is None:
+                        raise ValueError("$input is only allowed inside custom action plans")
+                    root_key = payload.split(".")[0]
+                    if root_key not in input_keys:
+                        raise ValueError(f"Unknown $input parameter: {root_key}")
                 elif kind == "template":
                     for ph_kind, ph_val in _parse_template_placeholders(payload):
                         if ph_kind == "item" and step.for_each is None:
                             raise ValueError("{@item} in $template can only be used in a step with for_each")
+                        if ph_kind == "input":
+                            if input_keys is None:
+                                raise ValueError("{@input} in $template is only allowed inside custom action plans")
+                            root_key = ph_val.split(".")[0]
+                            if root_key not in input_keys:
+                                raise ValueError(f"Unknown @input parameter in $template: {root_key}")
                         if ph_kind == "step":
                             target_step = ph_val.split(".")[0]
                             if target_step not in completed:
@@ -218,9 +248,13 @@ def substitute(
     results: dict[str, JsonValue],
     *,
     current_item: Any = _UNRESOLVED,
+    action_inputs: dict[str, JsonValue] | None = None,
 ) -> JsonValue:
     if isinstance(value, list):
-        return [substitute(item, results, current_item=current_item) for item in value]
+        return [
+            substitute(item, results, current_item=current_item, action_inputs=action_inputs)
+            for item in value
+        ]
     if not isinstance(value, dict):
         return value
 
@@ -228,7 +262,9 @@ def substitute(
         resolved = _resolve_ref(value["$ref"], results)
         if resolved is _UNRESOLVED:
             if "default" in value:
-                return substitute(value["default"], results, current_item=current_item)
+                return substitute(
+                    value["default"], results, current_item=current_item, action_inputs=action_inputs
+                )
             raise ValueError(f"Unresolved reference: {value['$ref']}")
         return resolved
 
@@ -239,8 +275,22 @@ def substitute(
         resolved = current_item if item_path == "" else _traverse(current_item, item_path.split("."))
         if resolved is _UNRESOLVED:
             if "default" in value:
-                return substitute(value["default"], results, current_item=current_item)
+                return substitute(
+                    value["default"], results, current_item=current_item, action_inputs=action_inputs
+                )
             raise ValueError(f"Unresolved $item reference: {item_path}")
+        return resolved
+
+    if "$input" in value:
+        if action_inputs is None:
+            raise ValueError("$input used without action inputs")
+        resolved = _traverse(action_inputs, value["$input"].split("."))
+        if resolved is _UNRESOLVED:
+            if "default" in value:
+                return substitute(
+                    value["default"], results, current_item=current_item, action_inputs=action_inputs
+                )
+            raise ValueError(f"Unresolved $input reference: {value['$input']}")
         return resolved
 
     if "$template" in value:
@@ -260,6 +310,14 @@ def substitute(
                 if resolved_val is _UNRESOLVED:
                     raise ValueError(f"Unresolved template reference: {expr}")
                 return _format_template_value(resolved_val)
+            if expr.startswith("@input."):
+                if action_inputs is None:
+                    raise ValueError("{@input} used without action inputs")
+                sub = expr[len("@input.") :]
+                resolved_val = _traverse(action_inputs, sub.split("."))
+                if resolved_val is _UNRESOLVED:
+                    raise ValueError(f"Unresolved template reference: {expr}")
+                return _format_template_value(resolved_val)
             resolved_val = _resolve_ref(expr, results)
             if resolved_val is _UNRESOLVED:
                 raise ValueError(f"Unresolved template reference: {expr}")
@@ -267,17 +325,30 @@ def substitute(
 
         return _TEMPLATE_PLACEHOLDER.sub(replace_match, template)
 
-    return {key: substitute(item, results, current_item=current_item) for key, item in value.items()}
+    return {
+        key: substitute(item, results, current_item=current_item, action_inputs=action_inputs)
+        for key, item in value.items()
+    }
 
 
-async def execute_plan(plan: Plan, registry: ToolRegistry) -> dict[str, JsonValue]:
+async def execute_plan(
+    plan: Plan,
+    registry: ToolRegistry,
+    *,
+    action_inputs: dict[str, JsonValue] | None = None,
+    _depth: int = 0,
+    _call_budget: list[int] | None = None,
+) -> dict[str, JsonValue]:
+    if _depth > MAX_ACTION_DEPTH:
+        raise ValueError(f"Custom action nesting exceeded maximum depth ({MAX_ACTION_DEPTH})")
+
     # Resolve all definitions before the first network call, even if a reload overlaps this plan.
     registry = registry.snapshot()
     for step in plan.steps:
         registry.get(step.tool)
 
     results: dict[str, JsonValue] = {}
-    total_calls = 0
+    budget = _call_budget if _call_budget is not None else [0]
 
     for step in plan.steps:
         effective_on_error = step.on_error or plan.on_error
@@ -289,7 +360,9 @@ async def execute_plan(plan: Plan, registry: ToolRegistry) -> dict[str, JsonValu
         if step.for_each is not None:
             items = _resolve_ref(step.for_each.ref, results)
             if items is _UNRESOLVED:
-                raise ValueError(f"Step {step.id} ({step.tool}): Unresolved for_each reference: {step.for_each.ref}")
+                raise ValueError(
+                    f"Step {step.id} ({step.tool}): Unresolved for_each reference: {step.for_each.ref}"
+                )
             if not isinstance(items, list):
                 raise ValueError(f"Step {step.id} ({step.tool}): for_each target must be a list")
             if len(items) > MAX_FOREACH_ITEMS:
@@ -298,14 +371,20 @@ async def execute_plan(plan: Plan, registry: ToolRegistry) -> dict[str, JsonValu
                 )
             batch_results: list[JsonValue] = []
             for idx, item in enumerate(items):
-                total_calls += 1
-                if total_calls > MAX_TOTAL_CALLS:
+                budget[0] += 1
+                if budget[0] > MAX_TOTAL_CALLS:
                     raise ValueError(f"Plan exceeded maximum call budget ({MAX_TOTAL_CALLS})")
                 try:
-                    arguments = substitute(step.arguments, results, current_item=item)
+                    arguments = substitute(
+                        step.arguments, results, current_item=item, action_inputs=action_inputs
+                    )
                     if not isinstance(arguments, dict):
                         raise ValueError("Resolved arguments must be an object")
-                    batch_results.append(await registry.call(step.tool, arguments))
+                    batch_results.append(
+                        await registry.call(
+                            step.tool, arguments, _depth=_depth, _call_budget=budget
+                        )
+                    )
                 except ValueError as exc:
                     if effective_on_error == "continue":
                         batch_results.append({"error": str(exc)})
@@ -313,14 +392,16 @@ async def execute_plan(plan: Plan, registry: ToolRegistry) -> dict[str, JsonValu
                         raise ValueError(f"Step {step.id}[{idx}] ({step.tool}): {exc}") from None
             results[step.id] = batch_results
         else:
-            total_calls += 1
-            if total_calls > MAX_TOTAL_CALLS:
+            budget[0] += 1
+            if budget[0] > MAX_TOTAL_CALLS:
                 raise ValueError(f"Plan exceeded maximum call budget ({MAX_TOTAL_CALLS})")
             try:
-                arguments = substitute(step.arguments, results)
+                arguments = substitute(step.arguments, results, action_inputs=action_inputs)
                 if not isinstance(arguments, dict):
                     raise ValueError("Resolved arguments must be an object")
-                results[step.id] = await registry.call(step.tool, arguments)
+                results[step.id] = await registry.call(
+                    step.tool, arguments, _depth=_depth, _call_budget=budget
+                )
             except ValueError as exc:
                 if effective_on_error == "continue":
                     results[step.id] = {"error": str(exc)}

@@ -1,4 +1,4 @@
-"""Look up compiled operations and invoke them against a fixed API base URL."""
+"""Look up compiled OpenAPI tools and persistent custom actions, and execute them safely."""
 
 from __future__ import annotations
 
@@ -9,10 +9,13 @@ from uuid import uuid4
 
 import httpx
 from jsonschema import Draft202012Validator
-from pydantic import JsonValue
+from jsonschema.exceptions import SchemaError
+from pydantic import JsonValue, ValidationError
 from referencing import Registry
 
+from gateway.actions import ACTION_NAME_RE, CustomAction
 from gateway.compiler import PATH_PARAMETER, Tool
+from gateway.executor import Plan, execute_plan
 
 LOCAL_SCHEMAS = Registry()
 
@@ -39,6 +42,22 @@ def _extract_error_detail(response: httpx.Response) -> str:
     return ""
 
 
+def _action_as_tool(action: CustomAction) -> Tool:
+    return Tool(
+        name=action.name,
+        description=action.description,
+        method="ACTION",
+        path=f"custom://{action.name}",
+        parameters=(),
+        has_body=False,
+        input_schema=action.input_schema,
+        response_schema=None,
+        summary=action.description,
+        tags=action.tags,
+        source="custom",
+    )
+
+
 class ToolRegistry:
     def __init__(
         self,
@@ -52,22 +71,93 @@ class ToolRegistry:
         self.base_url = str(url).rstrip("/")
         self.http = http
         self._default_headers = dict(default_headers or {})
-        self._catalog: dict[str, Tool] = {}
+        self._openapi_tools: dict[str, Tool] = {}
+        self._custom_actions: dict[str, CustomAction] = {}
 
     def replace(self, tools: tuple[Tool, ...]) -> None:
-        self._catalog = {tool.name: tool for tool in tools}
+        """Atomically replace compiled OpenAPI tools while preserving custom actions."""
+        self._openapi_tools = {tool.name: tool for tool in tools}
 
     def snapshot(self) -> "ToolRegistry":
-        return copy(self)
+        snap = copy(self)
+        snap._openapi_tools = dict(self._openapi_tools)
+        snap._custom_actions = dict(self._custom_actions)
+        return snap
 
     def list(self) -> tuple[Tool, ...]:
-        return tuple(self._catalog.values())
+        return tuple(self._openapi_tools.values()) + tuple(
+            _action_as_tool(action) for action in self._custom_actions.values()
+        )
+
+    def list_openapi(self) -> tuple[Tool, ...]:
+        return tuple(self._openapi_tools.values())
+
+    def list_actions(self) -> tuple[CustomAction, ...]:
+        return tuple(self._custom_actions.values())
 
     def get(self, name: str) -> Tool:
+        if name in self._openapi_tools:
+            return self._openapi_tools[name]
+        if name in self._custom_actions:
+            return _action_as_tool(self._custom_actions[name])
+        raise ValueError(f"Unknown tool: {name}")
+
+    def register_action(self, action: CustomAction) -> Tool:
+        if not ACTION_NAME_RE.fullmatch(action.name):
+            raise ValueError(f"Invalid action name: {action.name}")
+        if action.name in self._openapi_tools:
+            raise ValueError(f"Cannot overwrite OpenAPI tool: {action.name}")
+        if not isinstance(action.input_schema, dict) or action.input_schema.get("type") != "object":
+            raise ValueError('Action input_schema must be a JSON Schema object with "type": "object"')
         try:
-            return self._catalog[name]
-        except KeyError:
-            raise ValueError(f"Unknown tool: {name}") from None
+            Draft202012Validator.check_schema(action.input_schema)
+        except SchemaError as exc:
+            raise ValueError(f"Invalid input_schema: {exc.message}") from None
+
+        props = action.input_schema.get("properties", {})
+        if not isinstance(props, dict):
+            raise ValueError("Action input_schema.properties must be an object")
+        input_keys = set(props.keys())
+
+        try:
+            plan_obj = Plan.model_validate(action.plan, context={"input_keys": input_keys})
+        except ValidationError as exc:
+            raise ValueError(f"Invalid action plan: {exc}") from None
+
+        for step in plan_obj.steps:
+            if step.tool == action.name:
+                raise ValueError(f"Action {action.name} cannot call itself")
+            if step.tool not in self._openapi_tools and step.tool not in self._custom_actions:
+                raise ValueError(f"Action step references unknown tool: {step.tool}")
+
+        # Detect indirect dependency cycles across custom actions
+        adj: dict[str, set[str]] = {
+            name: {s.tool for s in Plan.model_validate(act.plan, context={"input_keys": set((act.input_schema.get("properties") or {}).keys())}).steps if s.tool in self._custom_actions or s.tool == action.name}
+            for name, act in self._custom_actions.items()
+        }
+        adj[action.name] = {s.tool for s in plan_obj.steps if s.tool in self._custom_actions or s.tool == action.name}
+
+        visiting: set[str] = set()
+        visited: set[str] = set()
+
+        def dfs(node: str) -> None:
+            if node in visited:
+                return
+            if node in visiting:
+                raise ValueError("Circular custom action dependency detected")
+            visiting.add(node)
+            for dep in adj.get(node, ()):
+                dfs(dep)
+            visiting.remove(node)
+            visited.add(node)
+
+        dfs(action.name)
+
+        self._custom_actions[action.name] = action
+        return _action_as_tool(action)
+
+    def remove_action(self, name: str) -> bool:
+        return self._custom_actions.pop(name, None) is not None
 
     def catalog_summary(self) -> list[dict[str, Any]]:
         return [
@@ -78,15 +168,35 @@ class ToolRegistry:
                 "tags": list(tool.tags),
                 "summary": tool.summary or tool.description,
                 "required_args": list(tool.input_schema.get("required", [])),
+                "source": tool.source,
             }
-            for tool in self._catalog.values()
+            for tool in self.list()
         ]
 
-    async def call(self, name: str, arguments: dict[str, JsonValue]) -> JsonValue:
+    async def call(
+        self,
+        name: str,
+        arguments: dict[str, JsonValue],
+        *,
+        _depth: int = 0,
+        _call_budget: list[int] | None = None,
+    ) -> JsonValue:
         tool = self.get(name)
         error = next(Draft202012Validator(tool.input_schema, registry=LOCAL_SCHEMAS).iter_errors(arguments), None)
         if error is not None:
             raise ValueError(f"Invalid arguments at {error.json_path}: {error.validator}")
+
+        if name in self._custom_actions:
+            action = self._custom_actions[name]
+            input_keys = set((action.input_schema.get("properties") or {}).keys())
+            plan_obj = Plan.model_validate(action.plan, context={"input_keys": input_keys})
+            return await execute_plan(
+                plan_obj,
+                self,
+                action_inputs=arguments,
+                _depth=_depth + 1,
+                _call_budget=_call_budget,
+            )
 
         path_values: dict[str, str] = {}
         query: list[tuple[str, str]] = []

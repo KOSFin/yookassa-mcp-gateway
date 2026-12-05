@@ -74,7 +74,7 @@ class CatalogManager:
             if not compilation.tools:
                 raise ValueError(f"No supported operations found: {compilation.skipped}")
 
-            previous_names = {tool.name for tool in self.registry.list()}
+            previous_names = {tool.name for tool in self.registry.list_openapi()}
             new_names = {tool.name for tool in compilation.tools}
             added = sorted(new_names - previous_names)
             removed = sorted(previous_names - new_names)
@@ -129,6 +129,8 @@ class CatalogManager:
             "source": self.source,
             "base_url": self.registry.base_url,
             "tools": len(self.registry.list()),
+            "openapi_tools": len(self.registry.list_openapi()),
+            "custom_actions": len(self.registry.list_actions()),
             "skipped": len(self.skipped),
             "spec_hash": self.spec_hash,
             "reload_count": self.reload_count,

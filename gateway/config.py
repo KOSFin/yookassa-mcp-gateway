@@ -11,6 +11,7 @@ class GatewayConfig:
     rest_base_url: str = "http://127.0.0.1:8001"
     poll_interval_secs: float = 5.0
     http_timeout_secs: float = 10.0
+    custom_actions_dir: str = ""
     auth_basic_user: str = ""
     auth_basic_password: str = ""
     auth_bearer_token: str = ""
@@ -30,6 +31,7 @@ class GatewayConfig:
             rest_base_url=os.environ.get("REST_BASE_URL", "http://127.0.0.1:8001"),
             poll_interval_secs=float(poll_raw),
             http_timeout_secs=float(timeout_raw),
+            custom_actions_dir=os.environ.get("CUSTOM_ACTIONS_DIR", "custom_actions"),
             auth_basic_user=os.environ.get("REST_BASIC_AUTH_USER", ""),
             auth_basic_password=os.environ.get("REST_BASIC_AUTH_PASSWORD", ""),
             auth_bearer_token=os.environ.get("REST_BEARER_TOKEN", ""),
