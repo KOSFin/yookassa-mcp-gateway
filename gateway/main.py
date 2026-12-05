@@ -690,10 +690,13 @@ def create_gateway(
                 return Response(status_code=404)
         except (OSError, RuntimeError, ValueError):
             return Response(status_code=404)
-        return FileResponse(target, media_type=media_type, headers={
+        headers = {
             "Cache-Control": "public, max-age=60",
             "X-Content-Type-Options": "nosniff",
-        })
+        }
+        if target.suffix == ".svg":
+            headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+        return FileResponse(target, media_type=media_type, headers=headers)
 
     @mcp.custom_route("/ui", methods=["GET"])
     async def ui(_: Request) -> RedirectResponse:
@@ -770,9 +773,20 @@ def create_gateway(
             scenario = body.get("scenario") if isinstance(body, dict) else None
             if not isinstance(scenario, str) or scenario not in SCENARIOS:
                 raise ValueError("Неизвестный сценарий")
-            account_id = normalize_account_id(request.headers.get("x-account-id", DEFAULT_ACCOUNT_ID))
+            raw_account = request.headers.get("x-account-id", "").strip()
+            account_id = normalize_account_id(raw_account) if raw_account else DEFAULT_ACCOUNT_ID
         except ValueError as exc:
             return JSONResponse({"error": str(exc), "available_scenarios": list(SCENARIOS)}, status_code=400)
+
+        authorization = request.headers.get("authorization", "").strip()
+        if cfg.demo_mode and authorization.lower().startswith("bearer "):
+            try:
+                agent = agents.resolve_headers(dict(request.headers))
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=401)
+            if raw_account and account_id != agent.account_id:
+                return JSONResponse({"error": "Ключ агента привязан к другому аккаунту"}, status_code=403)
+            account_id = agent.account_id
 
         started = time.perf_counter()
         target = _account_registry(account_id)

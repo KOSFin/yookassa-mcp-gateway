@@ -1,6 +1,7 @@
 """Fixed plans for the HTTP demo. All inputs are local preview values."""
 
 from copy import deepcopy
+from typing import Any
 
 from jsonschema import Draft202012Validator
 
@@ -14,7 +15,7 @@ SCENARIOS = {
 }
 
 
-def build_demo_plan(scenario: str, registry: ToolRegistry) -> dict:
+def build_demo_plan(scenario: str, registry: ToolRegistry) -> dict[str, Any]:
     if scenario == "hybrid_batch_audit":
         payments = registry.upstream_tool_name("get_payments") or "get_payments"
         steps = [
@@ -28,7 +29,7 @@ def build_demo_plan(scenario: str, registry: ToolRegistry) -> dict:
                 },
             },
         ]
-    else:
+    elif scenario in {"refund_hitl_preview", "payment_54fz_autopay"}:
         refund = scenario == "refund_hitl_preview"
         step_id = "refund" if refund else "payment"
         amount = {"value": "2500.00" if refund else "1990.00", "currency": "RUB"}
@@ -61,7 +62,7 @@ def build_demo_plan(scenario: str, registry: ToolRegistry) -> dict:
             schema = registry.get(official).input_schema
             properties = schema.get("properties", {})
             required_fields = {"amount", "receipt", "payment_id" if refund else "save_payment_method"}
-            if required_fields <= properties.keys():
+            if isinstance(properties, dict) and required_fields <= properties.keys():
                 official_body = deepcopy(body)
                 for field in ("capture", "confirmation"):
                     if field not in properties:
@@ -72,4 +73,6 @@ def build_demo_plan(scenario: str, registry: ToolRegistry) -> dict:
                 if validator.is_valid(official_body):
                     tool_name, arguments = official, official_body
         steps = [{"id": step_id, "tool": tool_name, "arguments": arguments}]
+    else:
+        raise ValueError(f"Неизвестный сценарий плана: {scenario}")
     return {"steps": steps, "return": [step["id"] for step in steps]}

@@ -6,8 +6,10 @@ import httpx
 import pytest
 import yaml
 
+from gateway.actions import DEFAULT_ACCOUNT_ID
 from gateway.compiler import compile_openapi
 from gateway.config import GatewayConfig
+from gateway.demo import build_demo_plan
 from gateway.main import create_gateway
 from gateway.packs import install_pack, list_packs
 from gateway.registry import ToolRegistry
@@ -28,6 +30,63 @@ OFFICIAL_OPERATIONS = {
     ("POST", "/invoices"): "create_invoice",
     ("GET", "/invoices/{invoice_id}"): "get_invoice",
 }
+
+
+@pytest.mark.parametrize(("enabled", "expected"), [("", True), ("  ", True), ("false", False)])
+def test_approval_enabled_falls_back_only_when_blank(monkeypatch, enabled, expected):
+    monkeypatch.setenv("REQUIRE_APPROVAL", "true")
+    monkeypatch.setenv("APPROVAL_ENABLED", enabled)
+    assert GatewayConfig.from_env().require_approval is expected
+
+
+def test_demo_plan_rejects_unknown_scenario_and_ignores_invalid_properties():
+    openapi = compile_openapi(yaml.safe_load(SPEC.read_text())).tools
+    upstream = replace(
+        openapi[0], name="create_payment", method="MCP", source="upstream_mcp",
+        input_schema={"type": "object", "properties": None},
+    )
+    async def check():
+        async with httpx.AsyncClient() as http:
+            registry = ToolRegistry("http://unused.invalid", http)
+            registry.replace_upstream((upstream,), {"create_payment": "create_payment"}, None)
+            with pytest.raises(ValueError, match="unknown"):
+                build_demo_plan("unknown", registry)
+            plan = build_demo_plan("payment_54fz_autopay", registry)
+            assert plan["steps"][0]["tool"] == "post_payments"
+
+    asyncio.run(check())
+
+
+def test_demo_uses_default_account_or_bearer_binding(tmp_path):
+    config = GatewayConfig(
+        openapi_source=str(SPEC), rest_base_url="http://127.0.0.1:1", demo_mode=True,
+        admin_api_key="test-admin", poll_interval_secs=0, custom_actions_dir=str(tmp_path),
+    )
+
+    async def check():
+        app = create_gateway(config=config)
+        async with (
+            serve(app) as url,
+            httpx.AsyncClient(base_url=url, transport=httpx.ASGITransport(app=app)) as http,
+        ):
+            agent = (await http.post(
+                url + "/agents", headers={"X-Admin-Key": "test-admin"},
+                json={"name": "jury", "role": "analyst", "account_id": "jury"},
+            )).raise_for_status().json()
+            endpoint = url + "/api/demo/run"
+            body = {"scenario": "catalog_search"}
+            blank = {"X-Account-Id": ""}
+            spaces = {"X-Account-Id": "  "}
+            bearer = {"Authorization": f"Bearer {agent['token']}"}
+            for headers, account in ((blank, DEFAULT_ACCOUNT_ID), (spaces, DEFAULT_ACCOUNT_ID),
+                                     (bearer, "jury"), (bearer | spaces, "jury")):
+                assert (await http.post(endpoint, json=body, headers=headers)).raise_for_status().json()["ok"]
+                dashboard = (await http.get(url + "/api/dashboard", headers=headers)).raise_for_status().json()
+                assert dashboard["metrics"]["events"][-1]["account_id"] == account
+            assert (await http.post(endpoint, json=body, headers=bearer | {"X-Account-Id": "other"})).status_code == 403
+            assert (await http.post(endpoint, json=body, headers={"Authorization": "Bearer invalid"})).status_code == 401
+
+    asyncio.run(check())
 
 
 def official_tools(openapi, prefix, old_names=False):
@@ -171,6 +230,7 @@ def test_assets_are_constrained_to_public_ui_files(monkeypatch, tmp_path):
     ui = tmp_path / "ui"
     ui.mkdir()
     (ui / "styles.css").write_text("body {}")
+    (ui / "logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg"/>')
     (ui / "secret.py").touch()
     (ui / ".hidden.css").touch()
     (ui / "directory.css").mkdir()
@@ -190,6 +250,9 @@ def test_assets_are_constrained_to_public_ui_files(monkeypatch, tmp_path):
             assert css.headers["content-type"] == "text/css; charset=utf-8"
             assert css.headers["cache-control"] == "public, max-age=60"
             assert css.headers["x-content-type-options"] == "nosniff"
+            svg = (await http.get(url + "/assets/logo.svg")).raise_for_status()
+            assert svg.headers["content-type"].split(";", 1)[0] == "image/svg+xml"
+            assert svg.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'; sandbox"
             for path in (
                 "../main.py", "..%2fconfig.py", "secret.py", ".hidden.css",
                 "directory.css", "external.css", "hidden.css",

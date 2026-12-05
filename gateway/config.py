@@ -62,7 +62,7 @@ class GatewayConfig:
     def from_env(cls) -> "GatewayConfig":
         poll_raw = os.environ.get("OPENAPI_POLL_INTERVAL", "5.0")
         timeout_raw = os.environ.get("HTTP_TIMEOUT_SECS", "10.0")
-        approval_enabled = os.environ.get("APPROVAL_ENABLED", os.environ.get("REQUIRE_APPROVAL", ""))
+        approval_enabled = os.environ.get("APPROVAL_ENABLED", "").strip() or os.environ.get("REQUIRE_APPROVAL", "")
         threshold_raw = os.environ.get("APPROVAL_AMOUNT_THRESHOLD", "10000")
         data_dir = os.environ.get("DATA_DIR", "").strip()
         default_actions = str(Path(data_dir) / "custom_actions") if data_dir else "custom_actions"
