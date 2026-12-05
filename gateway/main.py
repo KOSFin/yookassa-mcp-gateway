@@ -24,11 +24,13 @@ from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
 from gateway.executor import Plan, dry_run_plan, execute_plan_with_stats
 from gateway.metrics import GatewayMetrics, estimate_tokens
+from gateway.packs import install_pack, list_packs
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
 from gateway.scopes import ROLES, AgentContext, AgentRegistry, check_plan_scope, tool_allowed_for_role
 from gateway.upstream import UpstreamMCPBridge
 from gateway.watcher import CatalogManager
+from gateway.webhooks import WebhookEngine
 
 LOGGER = logging.getLogger(__name__)
 SKILL_PATH = Path(__file__).resolve().parents[1] / "skills" / "yookassa-mcp-gateway" / "SKILL.md"
@@ -127,6 +129,9 @@ def create_gateway(
     approvals = ApprovalStore()
     metrics = GatewayMetrics()
     agents = AgentRegistry(cfg.agent_tokens)
+    webhooks = WebhookEngine(
+        Path(cfg.custom_actions_dir) / "_webhook_rules.json" if cfg.custom_actions_dir else None
+    )
     cached_gateway_tools: list[dict[str, JsonValue]] | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
 
@@ -622,6 +627,64 @@ def create_gateway(
         if not removed:
             return JSONResponse({"error": f"Unknown agent_id: {agent_id}"}, status_code=404)
         return JSONResponse({"deleted": agent_id})
+
+    @mcp.custom_route("/packs", methods=["GET"])
+    async def get_packs(_: Request) -> JSONResponse:
+        return JSONResponse({"packs": list_packs(registry)})
+
+    @mcp.custom_route("/packs/{pack_id}/install", methods=["POST"])
+    async def install_pack_route(request: Request) -> JSONResponse:
+        pack_id = request.path_params["pack_id"]
+        try:
+            report = install_pack(pack_id, registry, store)
+            return JSONResponse(report)
+        except ValueError as exc:
+            status = 404 if "Неизвестный пакет" in str(exc) else 422
+            return JSONResponse({"error": str(exc)}, status_code=status)
+
+    @mcp.custom_route("/webhooks/rules", methods=["GET", "POST"])
+    async def webhook_rules(request: Request) -> JSONResponse:
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise ValueError("Expected JSON object")
+                action_name = str(body.get("action_name", "")).strip()
+                registry.get(action_name)
+                rule = webhooks.add_rule(
+                    event=str(body.get("event", "")),
+                    action_name=action_name,
+                    argument_mapping=dict(body.get("argument_mapping") or {}),
+                    dry_run=bool(body.get("dry_run", False)),
+                    enabled=bool(body.get("enabled", True)),
+                )
+                return JSONResponse({"rule": rule.to_dict()}, status_code=201)
+            except (TypeError, ValueError) as exc:
+                return JSONResponse({"error": str(exc)}, status_code=422)
+        return JSONResponse({"rules": webhooks.list_rules()})
+
+    @mcp.custom_route("/webhooks/rules/{rule_id}", methods=["DELETE"])
+    async def delete_webhook_rule(request: Request) -> JSONResponse:
+        rule_id = request.path_params["rule_id"]
+        if not webhooks.delete_rule(rule_id):
+            return JSONResponse({"error": f"Unknown rule_id: {rule_id}"}, status_code=404)
+        return JSONResponse({"deleted": rule_id})
+
+    @mcp.custom_route("/webhooks/log", methods=["GET"])
+    async def webhook_log(_: Request) -> JSONResponse:
+        return JSONResponse({"deliveries": webhooks.list_deliveries()})
+
+    @mcp.custom_route("/webhooks/yookassa", methods=["POST"])
+    async def receive_yookassa_webhook(request: Request) -> JSONResponse:
+        try:
+            payload = await request.json()
+        except ValueError:
+            return JSONResponse({"error": "Expected JSON payload"}, status_code=400)
+        try:
+            report = await webhooks.process_webhook(payload, run_execute_fn=_run_execute)
+            return JSONResponse(report)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
 
     @mcp.custom_route("/policy", methods=["GET", "POST"])
     async def policy_route(request: Request) -> JSONResponse:

@@ -74,6 +74,8 @@ class ActionStore:
             return []
         actions: list[CustomAction] = []
         for path in sorted(self.directory.glob("*.json")):
+            if path.name.startswith(("_", ".")):
+                continue
             raw = json.loads(path.read_text(encoding="utf-8"))
             actions.append(CustomAction.from_dict(raw))
         return actions
