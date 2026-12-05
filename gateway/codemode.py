@@ -19,6 +19,9 @@ async def search_catalog(code: str, registry: ToolRegistry, monty: AsyncMonty) -
         {
             "name": tool.name,
             "description": tool.description,
+            "method": tool.method,
+            "path": tool.path,
+            "tags": list(tool.tags),
             "input_schema": tool.input_schema,
             "response_schema": tool.response_schema,
         }
