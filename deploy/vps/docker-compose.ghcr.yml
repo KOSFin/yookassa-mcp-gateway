@@ -25,6 +25,9 @@ services:
       - no-new-privileges:true
     cap_drop:
       - ALL
+    networks:
+      - default
+      - yookassa_frontend
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)"]
       interval: 15s
@@ -34,3 +37,7 @@ services:
 
 volumes:
   gateway_data:
+
+networks:
+  yookassa_frontend:
+    external: true
