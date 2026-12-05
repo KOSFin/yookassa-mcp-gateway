@@ -12,6 +12,7 @@ import httpx
 import yaml
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_headers
 from jsonschema.exceptions import SchemaError
 from pydantic import JsonValue, ValidationError
 from pydantic_monty import AsyncMonty
@@ -25,6 +26,7 @@ from gateway.executor import Plan, dry_run_plan, execute_plan_with_stats
 from gateway.metrics import GatewayMetrics, estimate_tokens
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
+from gateway.scopes import ROLES, AgentContext, AgentRegistry, check_plan_scope, tool_allowed_for_role
 from gateway.upstream import UpstreamMCPBridge
 from gateway.watcher import CatalogManager
 
@@ -124,8 +126,14 @@ def create_gateway(
     )
     approvals = ApprovalStore()
     metrics = GatewayMetrics()
+    agents = AgentRegistry(cfg.agent_tokens)
     cached_gateway_tools: list[dict[str, JsonValue]] | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
+
+    def _scoped_registry(ctx: AgentContext) -> ToolRegistry:
+        if ctx.role == "admin":
+            return registry
+        return registry.filtered(lambda tool: tool_allowed_for_role(tool, ctx.policy, registry)[0])
 
     async def _gateway_tools_schema() -> list[dict[str, JsonValue]]:
         nonlocal cached_gateway_tools
@@ -149,6 +157,7 @@ def create_gateway(
         method: str | None = None,
         include_schemas: bool = False,
         code: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
         gw_schema = await _gateway_tools_schema()
@@ -168,17 +177,20 @@ def create_gateway(
                 if v is not None
             ]
             preview = ", ".join(parts) or "all"
+        ctx = AgentContext(name="default", role="admin")
         try:
+            ctx = agents.resolve_headers(headers)
+            scoped = _scoped_registry(ctx)
             if code is not None:
                 if any(v is not None for v in (query, names, tag, method)) or include_schemas:
                     raise ValueError(
                         "Pass either 'code' or structured filter parameters (query/names/tag/method/include_schemas), not both."
                     )
-                res = {"result": await search_catalog(code, registry, monty)}
+                res = {"result": await search_catalog(code, scoped, monty)}
             else:
                 res = {
                     "result": filter_catalog(
-                        registry,
+                        scoped,
                         query=query,
                         names=names,
                         tag=tag,
@@ -194,6 +206,8 @@ def create_gateway(
                 status="ok",
                 registry=registry,
                 gateway_tools_schema=gw_schema,
+                agent_name=ctx.name,
+                agent_role=ctx.role,
             )
             return res
         except ValueError as exc:
@@ -206,6 +220,8 @@ def create_gateway(
                 registry=registry,
                 gateway_tools_schema=gw_schema,
                 error=str(exc),
+                agent_name=ctx.name,
+                agent_role=ctx.role,
             )
             raise
 
@@ -235,6 +251,7 @@ def create_gateway(
                 method=method,
                 include_schemas=include_schemas,
                 code=code,
+                headers=get_http_headers(include_all=True),
             )
         except ValueError as exc:
             raise ToolError(str(exc)) from None
@@ -244,10 +261,32 @@ def create_gateway(
         approval_id: str | None = None,
         *,
         dry_run: bool = False,
+        headers: dict[str, str] | None = None,
+        agent_override: AgentContext | None = None,
     ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
         gw_schema = await _gateway_tools_schema()
         plan_dict = plan.model_dump(by_alias=True)
+        ctx = agent_override or AgentContext(name="default", role="admin")
+        try:
+            if agent_override is None:
+                ctx = agents.resolve_headers(headers)
+            check_plan_scope(plan, ctx.policy, registry)
+        except ValueError as exc:
+            metrics.record_execute(
+                plan_dict,
+                None,
+                rest_calls=0,
+                duration_ms=(time.perf_counter() - t0) * 1000,
+                status="error",
+                registry=registry,
+                gateway_tools_schema=gw_schema,
+                error=str(exc),
+                agent_name=ctx.name,
+                agent_role=ctx.role,
+            )
+            raise
+
         if dry_run:
             try:
                 report, read_calls = await dry_run_plan(plan, registry, policy=policy)
@@ -259,6 +298,8 @@ def create_gateway(
                     status="dry_run",
                     registry=registry,
                     gateway_tools_schema=gw_schema,
+                    agent_name=ctx.name,
+                    agent_role=ctx.role,
                 )
                 return report
             except ValueError as exc:
@@ -271,6 +312,8 @@ def create_gateway(
                     registry=registry,
                     gateway_tools_schema=gw_schema,
                     error=str(exc),
+                    agent_name=ctx.name,
+                    agent_role=ctx.role,
                 )
                 raise
 
@@ -296,6 +339,8 @@ def create_gateway(
                         status="approval_required",
                         registry=registry,
                         gateway_tools_schema=gw_schema,
+                        agent_name=ctx.name,
+                        agent_role=ctx.role,
                     )
                     return res
         try:
@@ -311,6 +356,8 @@ def create_gateway(
                 status="ok",
                 registry=registry,
                 gateway_tools_schema=gw_schema,
+                agent_name=ctx.name,
+                agent_role=ctx.role,
             )
             return result
         except ValueError as exc:
@@ -323,6 +370,8 @@ def create_gateway(
                 registry=registry,
                 gateway_tools_schema=gw_schema,
                 error=str(exc),
+                agent_name=ctx.name,
+                agent_role=ctx.role,
             )
             raise
 
@@ -348,7 +397,12 @@ def create_gateway(
         {"status":"approval_required","approval_id":...} until approved.
         """
         try:
-            return await _run_execute(plan, approval_id=approval_id, dry_run=dry_run)
+            return await _run_execute(
+                plan,
+                approval_id=approval_id,
+                dry_run=dry_run,
+                headers=get_http_headers(include_all=True),
+            )
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
@@ -358,9 +412,15 @@ def create_gateway(
         input_schema: dict[str, JsonValue],
         plan: dict[str, JsonValue],
         tags: list[str] | None = None,
+        *,
+        headers: dict[str, str] | None = None,
     ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
+        ctx = AgentContext(name="default", role="admin")
         try:
+            ctx = agents.resolve_headers(headers)
+            if not ctx.policy.can_save_actions:
+                raise ValueError(f"Роль '{ctx.role}' не имеет прав на создание кастомных действий (save_action)")
             clean_tags = tuple(dict.fromkeys([*(tags or []), "Custom"]))
             action = CustomAction(
                 name=name,
@@ -384,6 +444,8 @@ def create_gateway(
                 res,
                 duration_ms=(time.perf_counter() - t0) * 1000,
                 status="ok",
+                agent_name=ctx.name,
+                agent_role=ctx.role,
             )
             return res
         except ValueError as exc:
@@ -393,6 +455,8 @@ def create_gateway(
                 duration_ms=(time.perf_counter() - t0) * 1000,
                 status="error",
                 error=str(exc),
+                agent_name=ctx.name,
+                agent_role=ctx.role,
             )
             raise
 
@@ -410,7 +474,14 @@ def create_gateway(
         to inject parameters defined in `input_schema.properties`.
         """
         try:
-            return await _run_save_action(name, description, input_schema, plan, tags=tags)
+            return await _run_save_action(
+                name,
+                description,
+                input_schema,
+                plan,
+                tags=tags,
+                headers=get_http_headers(include_all=True),
+            )
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
@@ -440,6 +511,7 @@ def create_gateway(
                 method=body.get("method"),
                 include_schemas=bool(body.get("include_schemas", False)),
                 code=body.get("code"),
+                headers=dict(request.headers),
             )
             return JSONResponse(res)
         except ValueError as exc:
@@ -460,6 +532,7 @@ def create_gateway(
                 plan_obj,
                 approval_id=approval_id,
                 dry_run=bool(body.get("dry_run", False)),
+                headers=dict(request.headers),
             )
             return JSONResponse(res)
         except (ValidationError, ValueError) as exc:
@@ -477,6 +550,7 @@ def create_gateway(
                 input_schema=dict(body.get("input_schema") or {}),
                 plan=dict(body.get("plan") or {}),
                 tags=body.get("tags"),
+                headers=dict(request.headers),
             )
             return JSONResponse(res)
         except (TypeError, ValueError) as exc:
@@ -514,6 +588,40 @@ def create_gateway(
         if not (removed_mem or removed_disk):
             return JSONResponse({"error": f"Unknown custom action: {name}"}, status_code=404)
         return JSONResponse({"deleted": name})
+
+    @mcp.custom_route("/roles", methods=["GET"])
+    async def list_roles(_: Request) -> JSONResponse:
+        roles_out = []
+        for policy_obj in ROLES.values():
+            allowed_count = sum(
+                1 for tool in registry.list() if tool_allowed_for_role(tool, policy_obj, registry)[0]
+            )
+            roles_out.append({**policy_obj.to_dict(), "allowed_tools_count": allowed_count})
+        return JSONResponse({"roles": roles_out, "strict_auth": agents.strict_auth})
+
+    @mcp.custom_route("/agents", methods=["GET", "POST"])
+    async def manage_agents(request: Request) -> JSONResponse:
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if not isinstance(body, dict):
+                    raise ValueError("Expected JSON object")
+                ident = agents.create_agent(str(body.get("name", "")), str(body.get("role", "")))
+                return JSONResponse({"agent": ident.public_dict(), "token": ident.token}, status_code=201)
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=422)
+        return JSONResponse({"agents": agents.list_agents(), "strict_auth": agents.strict_auth})
+
+    @mcp.custom_route("/agents/{agent_id}", methods=["DELETE"])
+    async def revoke_agent(request: Request) -> JSONResponse:
+        agent_id = request.path_params["agent_id"]
+        try:
+            removed = agents.delete_agent(agent_id)
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if not removed:
+            return JSONResponse({"error": f"Unknown agent_id: {agent_id}"}, status_code=404)
+        return JSONResponse({"deleted": agent_id})
 
     @mcp.custom_route("/policy", methods=["GET", "POST"])
     async def policy_route(request: Request) -> JSONResponse:

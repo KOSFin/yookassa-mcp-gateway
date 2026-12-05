@@ -94,6 +94,8 @@ class GatewayMetrics:
         registry: ToolRegistry,
         gateway_tools_schema: list[dict[str, Any]],
         error: str | None = None,
+        agent_name: str = "default",
+        agent_role: str = "admin",
     ) -> None:
         if mode == "code":
             self.search_code_calls += 1
@@ -112,6 +114,8 @@ class GatewayMetrics:
                 "kind": f"search:{mode}",
                 "summary": query_preview[:160],
                 "status": status,
+                "agent_name": agent_name,
+                "agent_role": agent_role,
                 "rest_calls": 0,
                 "roundtrips_saved": 0,
                 "duration_ms": round(duration_ms, 2),
@@ -134,6 +138,8 @@ class GatewayMetrics:
         registry: ToolRegistry,
         gateway_tools_schema: list[dict[str, Any]],
         error: str | None = None,
+        agent_name: str = "default",
+        agent_role: str = "admin",
     ) -> None:
         self.execute_calls += 1
         self.total_rest_calls += rest_calls
@@ -152,9 +158,11 @@ class GatewayMetrics:
             {
                 "id": f"evt_{uuid4().hex[:10]}",
                 "timestamp": _utc_now_iso(),
-                "kind": "execute",
+                "kind": "execute:dry_run" if status == "dry_run" else "execute",
                 "summary": summary[:160],
                 "status": status,
+                "agent_name": agent_name,
+                "agent_role": agent_role,
                 "rest_calls": rest_calls,
                 "roundtrips_saved": roundtrips_saved,
                 "duration_ms": round(duration_ms, 2),
@@ -174,6 +182,8 @@ class GatewayMetrics:
         duration_ms: float,
         status: str,
         error: str | None = None,
+        agent_name: str = "default",
+        agent_role: str = "admin",
     ) -> None:
         self.save_action_calls += 1
         ret_bytes, ret_tokens = estimate_tokens(returned_data if error is None else {"error": error})
@@ -184,6 +194,8 @@ class GatewayMetrics:
                 "kind": "save_action",
                 "summary": action_name,
                 "status": status,
+                "agent_name": agent_name,
+                "agent_role": agent_role,
                 "rest_calls": 0,
                 "roundtrips_saved": 0,
                 "duration_ms": round(duration_ms, 2),

@@ -26,6 +26,7 @@ class GatewayConfig:
     upstream_mcp_prefix: str = ""
     require_approval: bool = False
     approval_amount_threshold: int = 10000
+    agent_tokens: str = ""
 
     def __post_init__(self) -> None:
         if self.poll_interval_secs < 0:
@@ -54,6 +55,7 @@ class GatewayConfig:
             upstream_mcp_prefix=os.environ.get("UPSTREAM_MCP_PREFIX", ""),
             require_approval=_parse_bool(os.environ.get("REQUIRE_APPROVAL", ""), default=False),
             approval_amount_threshold=int(threshold_raw),
+            agent_tokens=os.environ.get("AGENT_TOKENS", ""),
         )
 
     def build_auth_headers(self) -> dict[str, str]:

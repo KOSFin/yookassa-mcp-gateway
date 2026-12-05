@@ -117,6 +117,19 @@ class ToolRegistry:
         snap._custom_actions = dict(self._custom_actions)
         return snap
 
+    def filtered(self, predicate) -> "ToolRegistry":
+        """Return a shallow snapshot containing only tools matching `predicate(tool)`."""
+        snap = self.snapshot()
+        snap._upstream_tools = {k: v for k, v in self._upstream_tools.items() if predicate(v)}
+        snap._upstream_remote_names = {
+            k: v for k, v in self._upstream_remote_names.items() if k in snap._upstream_tools
+        }
+        snap._openapi_tools = {k: v for k, v in self._openapi_tools.items() if predicate(v)}
+        snap._custom_actions = {
+            k: v for k, v in self._custom_actions.items() if predicate(_action_as_tool(v))
+        }
+        return snap
+
     def list(self) -> tuple[Tool, ...]:
         return (
             tuple(self._upstream_tools.values())
