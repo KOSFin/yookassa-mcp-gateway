@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastmcp import Client
@@ -27,6 +29,30 @@ class UpstreamMCPBridge:
         self.token = token
         self.prefix = prefix
         self.timeout_secs = timeout_secs
+        self._client: Client | None = None
+        self._lock = asyncio.Lock()
+
+    async def close(self) -> None:
+        async with self._lock:
+            await self._disconnect()
+
+    async def _disconnect(self) -> None:
+        client, self._client = self._client, None
+        if client is not None:
+            await client.__aexit__(None, None, None)
+
+    @asynccontextmanager
+    async def _session(self):
+        # Serialize exchanges so a reconnect cannot close another caller's session.
+        async with self._lock:
+            try:
+                if self._client is None:
+                    client = Client(self._transport(), timeout=self.timeout_secs)
+                    self._client = await client.__aenter__()
+                yield self._client
+            except (Exception, asyncio.CancelledError):
+                await self._disconnect()
+                raise
 
     def _transport(self) -> StreamableHttpTransport:
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else None
@@ -34,7 +60,7 @@ class UpstreamMCPBridge:
 
     async def sync_tools(self) -> tuple[tuple[Tool, ...], dict[str, str]]:
         """Fetch remote MCP tool list and convert into local Tool definitions."""
-        async with Client(self._transport(), timeout=self.timeout_secs) as client:
+        async with self._session() as client:
             remote_tools = await client.list_tools()
 
         tools: list[Tool] = []
@@ -42,12 +68,12 @@ class UpstreamMCPBridge:
         for item in remote_tools:
             local_name = f"{self.prefix}{item.name}"
             description = item.description or f"Upstream MCP tool {item.name}"
-            if item.name == "create_payment":
-                description += (
-                    " [54-ФЗ: не принимает поле receipt — для магазинов с онлайн-кассой "
-                    "используйте yk_create_invoice (с cart и expires_at) или post_payments с body.receipt]"
-                )
             schema = item.inputSchema or {"type": "object", "properties": {}}
+            if item.name == "create_payment" and "receipt" not in schema.get("properties", {}):
+                description += (
+                    " [54-ФЗ: схема не принимает receipt. Для платежа с чеком "
+                    "используйте REST post_payments с body.receipt.]"
+                )
             tools.append(
                 Tool(
                     name=local_name,
@@ -70,10 +96,12 @@ class UpstreamMCPBridge:
     async def call_tool(self, remote_name: str, arguments: dict[str, JsonValue]) -> JsonValue:
         """Invoke a tool on the upstream MCP server and return JSON-compatible data."""
         try:
-            async with Client(self._transport(), timeout=self.timeout_secs) as client:
+            async with self._session() as client:
                 result = await client.call_tool(remote_name, arguments, raise_on_error=False)
         except Exception as exc:
-            raise ValueError(f"Upstream MCP request failed: {exc}") from None
+            # The outcome of a mutation may be unknown after a transport failure.
+            # Reconnect on the next call without replaying this request.
+            raise ValueError(f"Upstream MCP request failed ({type(exc).__name__})") from None
 
         text_parts = [
             block.text for block in result.content if hasattr(block, "text") and isinstance(block.text, str)
@@ -82,13 +110,6 @@ class UpstreamMCPBridge:
 
         if result.is_error:
             msg = joined_text or "Unknown tool error"
-            if "receipt is missing or illegal" in msg.lower():
-                raise ValueError(
-                    "Upstream MCP error (54-ФЗ): этому магазину ЮKassa обязателен фискальный чек (`receipt`), "
-                    "который инструмент `yk_create_payment` не принимает. Создайте счёт через `yk_create_invoice` "
-                    "(передав `amount`, `cart` и `expires_at` в будущем ISO UTC) или используйте прямой REST-метод "
-                    "`post_payments` с `body.receipt` и `body.confirmation`."
-                )
             raise ValueError(f"Upstream MCP error: {msg}")
 
         if result.structured_content is not None:

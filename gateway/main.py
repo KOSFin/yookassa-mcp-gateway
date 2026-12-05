@@ -17,6 +17,7 @@ from fastmcp.server.dependencies import get_http_headers
 from jsonschema.exceptions import SchemaError
 from pydantic import JsonValue, ValidationError
 from pydantic_monty import AsyncMonty
+from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 
@@ -25,11 +26,11 @@ from gateway.actions import DEFAULT_ACCOUNT_ID, ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
 from gateway.executor import Plan, dry_run_plan, execute_plan_with_stats
-from gateway.metrics import GatewayMetrics, estimate_tokens
+from gateway.metrics import GatewayMetrics
 from gateway.packs import install_pack, list_packs
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
-from gateway.scopes import AgentContext, AgentRegistry, check_plan_scope, tool_allowed_for_role
+from gateway.scopes import AgentContext, AgentRegistry, check_amount_scope, check_plan_scope, tool_allowed_for_role
 from gateway.security import (
     ProductionMiddleware,
     parse_allowed_cidrs,
@@ -75,6 +76,7 @@ def create_gateway(
     )
     storage = GatewayStorage(Path(cfg.data_dir) / "gateway.db") if cfg.data_dir else None
     allowed_webhook_cidrs = parse_allowed_cidrs(cfg.webhook_allowed_cidrs)
+    trusted_proxies = parse_allowed_cidrs(cfg.trusted_proxies)
 
     @asynccontextmanager
     async def lifespan(_: FastMCP):
@@ -142,7 +144,7 @@ def create_gateway(
                     LOGGER.info("Loaded %d custom actions from %s", loaded_actions, resolved_actions_dir)
 
             is_started = True
-            if cfg.poll_interval_secs > 0:
+            if cfg.poll_interval_secs > 0 or upstream_bridge is not None:
                 watch_task = asyncio.create_task(manager.watch_loop())
             try:
                 yield
@@ -152,6 +154,8 @@ def create_gateway(
                     watch_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await watch_task
+                if upstream_bridge is not None:
+                    await upstream_bridge.close()
                 if storage is not None:
                     storage.close()
 
@@ -169,7 +173,9 @@ def create_gateway(
     approvals = ApprovalStore(storage=storage)
     accounts_reg = AccountRegistry(storage=storage)
     metrics = GatewayMetrics(storage=storage)
-    agents = AgentRegistry(cfg.agent_tokens, storage=storage)
+    agents = AgentRegistry(
+        cfg.agent_tokens, storage=storage, strict_auth=cfg.strict_agent_auth, demo_mode=cfg.demo_mode,
+    )
     webhooks = WebhookEngine(
         Path(resolved_actions_dir) / "_webhook_rules.json" if resolved_actions_dir else None,
         storage=storage,
@@ -177,8 +183,22 @@ def create_gateway(
     cached_gateway_tools: list[dict[str, JsonValue]] | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
 
+    def _has_admin_access(request: Request) -> bool:
+        if cfg.admin_api_key:
+            return verify_admin_request(request, cfg.admin_api_key)
+        if not (cfg.demo_mode or agents.strict_auth):
+            return True
+        try:
+            ctx = agents.resolve_headers(dict(request.headers))
+        except ValueError:
+            return False
+        return (
+            ctx.agent_id is not None and ctx.account_id == DEFAULT_ACCOUNT_ID
+            and ctx.policy == agents.get_role("admin")
+        )
+
     def _require_admin(request: Request) -> JSONResponse | None:
-        if not verify_admin_request(request, cfg.admin_api_key):
+        if not _has_admin_access(request):
             return JSONResponse(
                 {"error": "Требуется ключ администратора (X-Admin-Key)", "admin_auth_required": True},
                 status_code=401,
@@ -197,14 +217,20 @@ def create_gateway(
         return raw or None
 
     def _require_admin_or_account(request: Request, account_hint: str | None) -> JSONResponse | None:
-        if verify_admin_request(request, cfg.admin_api_key):
+        if _has_admin_access(request):
             return None
-        if account_hint and accounts_reg.exists(account_hint):
+        try:
+            ctx = agents.resolve_headers(dict(request.headers))
+        except ValueError:
+            return _require_admin(request)
+        if ctx.agent_id is not None and ctx.policy.can_save_actions and account_hint == ctx.account_id:
             return None
-        return JSONResponse(
-            {"error": "Войдите в аккаунт по нику или введите ключ администратора (X-Admin-Key)", "admin_auth_required": True},
-            status_code=401,
-        )
+        return _require_admin(request)
+
+    def _http_admin_context(request: Request, account_id: str | None = None) -> AgentContext | None:
+        if cfg.admin_api_key and verify_admin_request(request, cfg.admin_api_key):
+            return AgentContext(name="admin", role="admin", account_id=account_id or DEFAULT_ACCOUNT_ID)
+        return None
 
     def _account_registry(account_id: str) -> ToolRegistry:
         return registry.for_account(account_id)
@@ -241,6 +267,7 @@ def create_gateway(
         include_response_schema: bool = False,
         code: str | None = None,
         headers: dict[str, str] | None = None,
+        agent_override: AgentContext | None = None,
     ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
         gw_schema = await _gateway_tools_schema()
@@ -263,7 +290,7 @@ def create_gateway(
             preview = ", ".join(parts) or "all"
         ctx = AgentContext(name="default", role="admin")
         try:
-            ctx = agents.resolve_headers(headers)
+            ctx = agent_override or agents.resolve_headers(headers)
             scoped = _scoped_registry(ctx)
             if code is not None:
                 if any(v is not None for v in (query, names, tag, method)) or include_schemas:
@@ -368,6 +395,7 @@ def create_gateway(
         dry_run: bool = False,
         headers: dict[str, str] | None = None,
         agent_override: AgentContext | None = None,
+        public_preview: bool = False,
     ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
         gw_schema = await _gateway_tools_schema()
@@ -378,7 +406,8 @@ def create_gateway(
             if agent_override is None:
                 ctx = agents.resolve_headers(headers)
             acc_reg = _account_registry(ctx.account_id)
-            check_plan_scope(plan, ctx.policy, acc_reg)
+            if not (dry_run and public_preview):
+                check_plan_scope(plan, ctx.policy, acc_reg)
         except ValueError as exc:
             metrics.record_execute(
                 plan_dict,
@@ -397,7 +426,10 @@ def create_gateway(
 
         if dry_run:
             try:
-                report, read_calls = await dry_run_plan(plan, acc_reg, policy=policy)
+                report, read_calls = await dry_run_plan(
+                    plan, acc_reg, policy=policy,
+                    before_call=None if public_preview else lambda tool, args: check_amount_scope(tool, args, ctx.policy),
+                )
                 metrics.record_execute(
                     plan_dict,
                     report,
@@ -428,34 +460,41 @@ def create_gateway(
                 raise
 
         approved_item = None
-        if policy.enabled:
-            if approval_id is not None:
-                approved_item = approvals.consume_for_plan(approval_id, plan_dict)
-            else:
-                findings = policy.inspect_plan(plan, acc_reg)
-                if findings:
-                    pending = approvals.create(plan_dict, findings)
-                    res = {
-                        "status": "approval_required",
-                        "approval_id": pending.id,
-                        "message": "Операция требует подтверждения человеком в панели /ui или через POST /approvals/{id}/approve.",
-                        "risky_steps": pending.risky_steps,
-                    }
-                    metrics.record_execute(
-                        plan_dict,
-                        res,
-                        rest_calls=0,
-                        duration_ms=(time.perf_counter() - t0) * 1000,
-                        status="approval_required",
-                        registry=registry,
-                        gateway_tools_schema=gw_schema,
-                        agent_name=ctx.name,
-                        agent_role=ctx.role,
-                        account_id=ctx.account_id,
-                    )
-                    return res
+        if approval_id is not None:
+            approved_item = approvals.consume_for_plan(approval_id, plan_dict, ctx.account_id)
+        else:
+            findings = policy.inspect_plan(plan, acc_reg, only_required=not policy.enabled)
+            if findings:
+                pending = approvals.create(plan_dict, findings, ctx.account_id, ctx.policy.max_amount_minor)
+                res = {
+                    "status": "approval_required",
+                    "approval_id": pending.id,
+                    "message": "Операция требует подтверждения человеком в панели /ui или через POST /approvals/{id}/approve.",
+                    "risky_steps": pending.risky_steps,
+                }
+                metrics.record_execute(
+                    plan_dict,
+                    res,
+                    rest_calls=0,
+                    duration_ms=(time.perf_counter() - t0) * 1000,
+                    status="approval_required",
+                    registry=registry,
+                    gateway_tools_schema=gw_schema,
+                    agent_name=ctx.name,
+                    agent_role=ctx.role,
+                    account_id=ctx.account_id,
+                )
+                return res
+        limits = [limit for limit in (
+            ctx.policy.max_amount_minor, approved_item.max_amount_minor if approved_item else None,
+        ) if limit is not None]
+        runtime_role = replace(ctx.policy, max_amount_minor=min(limits)) if limits else ctx.policy
         try:
-            result, call_count = await execute_plan_with_stats(plan, acc_reg)
+            def check_runtime(tool, args):
+                check_amount_scope(tool, args, runtime_role)
+                policy.check_runtime_amount(tool, args, approved=approved_item is not None)
+
+            result, call_count = await execute_plan_with_stats(plan, acc_reg, _before_call=check_runtime)
             if approved_item is not None:
                 approved_item.status = "executed"
                 approved_item.result = result
@@ -473,7 +512,11 @@ def create_gateway(
                 account_id=ctx.account_id,
             )
             return result
-        except ValueError as exc:
+        except (Exception, asyncio.CancelledError) as exc:
+            if approved_item is not None and approved_item.status == "executing":
+                approved_item.status = "failed"
+                approved_item.error = str(exc) or type(exc).__name__
+                approvals.save(approved_item)
             metrics.record_execute(
                 plan_dict,
                 None,
@@ -529,14 +572,19 @@ def create_gateway(
         account_id: str | None = None,
         *,
         headers: dict[str, str] | None = None,
+        agent_override: AgentContext | None = None,
     ) -> dict[str, JsonValue]:
         t0 = time.perf_counter()
         ctx = AgentContext(name="default", role="admin")
         try:
-            ctx = agents.resolve_headers(headers)
+            ctx = agent_override or agents.resolve_headers(headers)
+            if cfg.admin_api_key and agent_override is None and ctx.agent_id is None:
+                raise ValueError("Для save_action требуется токен агента или ключ администратора через HTTP API")
             if not ctx.policy.can_save_actions:
                 raise ValueError(f"Роль '{ctx.role}' не имеет прав на создание кастомных действий (save_action)")
             target_account = str(account_id or ctx.account_id or DEFAULT_ACCOUNT_ID).strip() or DEFAULT_ACCOUNT_ID
+            if ctx.agent_id is not None and target_account != ctx.account_id:
+                raise ValueError("Ключ агента привязан к другому аккаунту")
             clean_tags = tuple(dict.fromkeys([*(tags or []), "Custom"]))
             action = CustomAction(
                 name=name,
@@ -611,12 +659,12 @@ def create_gateway(
         return _read_skill_markdown()
 
     @mcp.custom_route("/", methods=["GET"])
-    async def index(_: Request) -> RedirectResponse:
-        return RedirectResponse(url="/ui", status_code=307)
+    async def index(_: Request) -> HTMLResponse:
+        return HTMLResponse(UI_PATH.read_text(encoding="utf-8"))
 
     @mcp.custom_route("/ui", methods=["GET"])
-    async def ui(_: Request) -> HTMLResponse:
-        return HTMLResponse(UI_PATH.read_text(encoding="utf-8"))
+    async def ui(_: Request) -> RedirectResponse:
+        return RedirectResponse(url="/", status_code=307)
 
     @mcp.custom_route("/api/search", methods=["POST"])
     async def api_search(request: Request) -> JSONResponse:
@@ -625,8 +673,9 @@ def create_gateway(
             if not isinstance(body, dict):
                 raise ValueError("Expected JSON object")
             acc_hint = _request_account_hint(request, body)
-            if (denied := _require_admin_or_account(request, acc_hint)) is not None:
-                return denied
+            if (not cfg.demo_mode and cfg.admin_api_key and not _has_admin_access(request)
+                    and not request.headers.get("authorization")):
+                return _require_admin(request)
             hdrs = dict(request.headers)
             if acc_hint:
                 hdrs["x-account-id"] = acc_hint
@@ -640,6 +689,7 @@ def create_gateway(
                 include_response_schema=bool(body.get("include_response_schema", False)),
                 code=body.get("code"),
                 headers=hdrs,
+                agent_override=_http_admin_context(request, acc_hint),
             )
             return JSONResponse(res)
         except ValueError as exc:
@@ -647,12 +697,19 @@ def create_gateway(
 
     @mcp.custom_route("/api/execute", methods=["POST"])
     async def api_execute(request: Request) -> JSONResponse:
-        if (denied := _require_admin(request)) is not None:
-            return denied
         try:
             body = await request.json()
             if not isinstance(body, dict):
                 raise ValueError("Expected JSON object")
+            dry_run = body.get("dry_run") is True
+            public_preview = (
+                cfg.demo_mode and dry_run and not _has_admin_access(request)
+                and not request.headers.get("authorization")
+            )
+            if not cfg.demo_mode:
+                if (denied := _require_admin(request)) is not None:
+                    return denied
+            acc_hint = _request_account_hint(request, body)
             raw_plan = body["plan"] if "plan" in body else body
             plan_obj = Plan.model_validate(raw_plan)
             approval_id = body.get("approval_id")
@@ -661,7 +718,9 @@ def create_gateway(
             res = await _run_execute(
                 plan_obj,
                 approval_id=approval_id,
-                dry_run=bool(body.get("dry_run", False)),
+                dry_run=dry_run,
+                agent_override=_http_admin_context(request, acc_hint),
+                public_preview=public_preview,
                 headers=dict(request.headers),
             )
             return JSONResponse(res)
@@ -686,6 +745,7 @@ def create_gateway(
                 tags=body.get("tags"),
                 account_id=target_acc,
                 headers=dict(request.headers),
+                agent_override=_http_admin_context(request, target_acc),
             )
             return JSONResponse(res)
         except (TypeError, ValueError) as exc:
@@ -701,7 +761,7 @@ def create_gateway(
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_: Request) -> JSONResponse:
-        return JSONResponse(manager.status())
+        return JSONResponse({**manager.status(), "demo_mode": cfg.demo_mode})
 
     @mcp.custom_route("/ready", methods=["GET"])
     async def ready(_: Request) -> JSONResponse:
@@ -757,6 +817,8 @@ def create_gateway(
     @mcp.custom_route("/admin/accounts", methods=["GET", "POST"])
     async def admin_accounts(request: Request) -> JSONResponse:
         if (denied := _require_admin(request)) is not None:
+            if cfg.demo_mode and request.method == "GET":
+                return JSONResponse({"accounts": []})
             return denied
         if request.method == "POST":
             try:
@@ -834,7 +896,7 @@ def create_gateway(
 
     @mcp.custom_route("/actions", methods=["GET"])
     async def list_actions(request: Request) -> JSONResponse:
-        acc_filter = request.query_params.get("account_id", "").strip().lstrip("@").lower()
+        acc_filter = _request_account_hint(request)
         all_actions = registry.list_actions()
         filtered_actions = [
             action.to_dict()
@@ -915,6 +977,8 @@ def create_gateway(
     @mcp.custom_route("/agents", methods=["GET", "POST"])
     async def manage_agents(request: Request) -> JSONResponse:
         if (denied := _require_admin(request)) is not None:
+            if cfg.demo_mode and request.method == "GET":
+                return JSONResponse({"agents": [], "strict_auth": agents.strict_auth})
             return denied
         if request.method == "POST":
             try:
@@ -953,7 +1017,7 @@ def create_gateway(
 
     @mcp.custom_route("/packs", methods=["GET"])
     async def get_packs(request: Request) -> JSONResponse:
-        acc_id = request.query_params.get("account_id", "").strip().lstrip("@").lower() or None
+        acc_id = _request_account_hint(request)
         return JSONResponse({"packs": list_packs(registry, account_id=acc_id)})
 
     @mcp.custom_route("/packs/{pack_id}/install", methods=["POST"])
@@ -969,11 +1033,14 @@ def create_gateway(
             except ValueError:
                 pass
         acc_hint = _request_account_hint(request, body)
-        if (denied := _require_admin_or_account(request, acc_hint)) is not None:
+        public_demo = cfg.demo_mode and not _has_admin_access(request)
+        if not public_demo and (denied := _require_admin_or_account(request, acc_hint)) is not None:
             return denied
         acc_id = acc_hint or DEFAULT_ACCOUNT_ID
+        if public_demo and not accounts_reg.exists(acc_id):
+            return JSONResponse({"error": "Unknown account"}, status_code=404)
         try:
-            report = install_pack(pack_id, registry, store, account_id=acc_id)
+            report = install_pack(pack_id, registry, store, account_id=acc_id, preserve_existing=public_demo)
             return JSONResponse(report)
         except ValueError as exc:
             status = 404 if "Неизвестный пакет" in str(exc) else 422
@@ -1049,6 +1116,8 @@ def create_gateway(
     @mcp.custom_route("/webhooks/rules", methods=["GET", "POST"])
     async def webhook_rules(request: Request) -> JSONResponse:
         if (denied := _require_admin(request)) is not None:
+            if cfg.demo_mode and request.method == "GET":
+                return JSONResponse({"rules": []})
             return denied
         if request.method == "POST":
             try:
@@ -1081,6 +1150,8 @@ def create_gateway(
     @mcp.custom_route("/webhooks/log", methods=["GET"])
     async def webhook_log(request: Request) -> JSONResponse:
         if (denied := _require_admin(request)) is not None:
+            if cfg.demo_mode and request.method == "GET":
+                return JSONResponse({"deliveries": []})
             return denied
         return JSONResponse({"deliveries": webhooks.list_deliveries()})
 
@@ -1091,9 +1162,13 @@ def create_gateway(
             secret=cfg.webhook_secret,
             allowed_cidrs=allowed_webhook_cidrs,
             trust_proxy_headers=cfg.trust_proxy_headers,
+            trusted_proxies=trusted_proxies,
         )
         if not ok:
             return JSONResponse({"error": reason}, status_code=403)
+        if cfg.demo_mode and not (cfg.webhook_secret or allowed_webhook_cidrs):
+            if (denied := _require_admin(request)) is not None:
+                return denied
         try:
             payload = await request.json()
         except ValueError:
@@ -1107,6 +1182,8 @@ def create_gateway(
     @mcp.custom_route("/policy", methods=["GET", "POST"])
     async def policy_route(request: Request) -> JSONResponse:
         if (denied := _require_admin(request)) is not None:
+            if cfg.demo_mode and request.method == "GET":
+                return JSONResponse({"enabled": policy.enabled, "amount_threshold": policy.amount_threshold})
             return denied
         if request.method == "POST":
             try:
@@ -1131,6 +1208,8 @@ def create_gateway(
     @mcp.custom_route("/approvals", methods=["GET"])
     async def list_approvals(request: Request) -> JSONResponse:
         if (denied := _require_admin(request)) is not None:
+            if cfg.demo_mode and request.method == "GET":
+                return JSONResponse({"approvals": [], "pending_count": 0})
             return denied
         return JSONResponse({"approvals": approvals.list_all(), "pending_count": approvals.pending_count()})
 
@@ -1156,28 +1235,14 @@ def create_gateway(
         if not run_now:
             return JSONResponse({"approval": item.to_dict(), "result": None})
         try:
-            t0 = time.perf_counter()
-            gw_schema = await _gateway_tools_schema()
-            plan_obj = Plan.model_validate(item.plan)
-            result, call_count = await execute_plan_with_stats(plan_obj, registry)
-            item.status = "executed"
-            item.result = result
-            approvals.save(item)
-            metrics.record_execute(
-                item.plan,
-                result,
-                rest_calls=call_count,
-                duration_ms=(time.perf_counter() - t0) * 1000,
-                status="ok",
-                registry=registry,
-                gateway_tools_schema=gw_schema,
+            result = await _run_execute(
+                Plan.model_validate(item.plan), approval_id=item.id,
+                agent_override=AgentContext(name="admin", role="admin", account_id=item.account_id),
             )
             return JSONResponse({"approval": item.to_dict(), "result": result})
         except ValueError as exc:
-            item.status = "failed"
-            item.error = str(exc)
-            approvals.save(item)
-            return JSONResponse({"approval": item.to_dict(), "error": str(exc)}, status_code=422)
+            status = 422 if item.status == "failed" else 409
+            return JSONResponse({"approval": item.to_dict(), "error": str(exc)}, status_code=status)
 
     @mcp.custom_route("/approvals/{approval_id}/reject", methods=["POST"])
     async def reject_action(request: Request) -> JSONResponse:
@@ -1193,22 +1258,93 @@ def create_gateway(
 
     @mcp.custom_route("/metrics", methods=["GET"])
     async def get_metrics(request: Request) -> JSONResponse:
-        acc_id = request.query_params.get("account_id", "").strip().lstrip("@").lower() or None
+        acc_id = _request_account_hint(request)
         gw_schema = await _gateway_tools_schema()
         return JSONResponse(metrics.snapshot(registry, gw_schema, account_id=acc_id))
 
+    @mcp.custom_route("/api/dashboard", methods=["GET"])
+    async def dashboard(request: Request) -> JSONResponse:
+        account_id = _request_account_hint(request) or DEFAULT_ACCOUNT_ID
+        admin = _has_admin_access(request)
+        if request.headers.get("authorization") and not admin:
+            try:
+                ctx = agents.resolve_headers(dict(request.headers))
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=401)
+            if _request_account_hint(request) and account_id != ctx.account_id:
+                return JSONResponse({"error": "Ключ агента привязан к другому аккаунту"}, status_code=403)
+            account_id = ctx.account_id
+
+        def project(item: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
+            return {key: item[key] for key in fields if key in item}
+
+        target = _account_registry(account_id)
+        snapshot = metrics.snapshot(registry, await _gateway_tools_schema(), account_id=account_id)
+        events = [
+            project(event, ("id", "timestamp", "account_id", "kind", "status", "rest_calls",
+                            "roundtrips_saved", "duration_ms", "returned_bytes", "returned_tokens", "saved_tokens"))
+            for event in snapshot["events"]
+        ]
+        snapshot["events"] = events
+        health_data = project(
+            manager.status(), ("status", "openapi_tools", "upstream_mcp_tools", "overlay_tools", "spec_hash",
+                               "reload_count", "last_reload_at", "last_checked_at"),
+        )
+        tools = [
+            project(item, ("name", "source", "method", "tags", "required_args",
+                           "covered_by_official_mcp", "official_mcp_tool"))
+            for item in target.catalog_summary()
+        ]
+        health_data.update(demo_mode=cfg.demo_mode, tools=len(tools), custom_actions=len(target.list_actions()))
+        return JSONResponse({
+            "status": health_data["status"],
+            "health": health_data,
+            "demo_mode": cfg.demo_mode,
+            "account_id": account_id,
+            "metrics": snapshot,
+            "mapping_summary": {"count": len(tools), "spec_hash": manager.spec_hash, "tools": tools},
+            "packs": list_packs(target, account_id=account_id),
+            "actions": [
+                project(action.to_dict(), ("name", "account_id", "tags")) for action in target.list_actions()
+            ],
+            "approvals": [
+                project(item, ("id", "account_id", "status", "created_at", "resolved_at"))
+                for item in approvals.list_all() if admin and item["account_id"] == account_id
+            ],
+            "policy": {"enabled": policy.enabled, "amount_threshold": policy.amount_threshold},
+            "roles": [
+                project(role.to_dict(), ("name", "allowed_methods", "can_save_actions", "max_amount_minor", "builtin"))
+                for role in agents.all_roles().values()
+            ],
+            "agents": [
+                project(item, ("id", "role", "account_id", "name", "created_at", "from_env"))
+                for item in agents.list_agents() if admin and item["account_id"] == account_id
+            ],
+            "webhooks_rules": [
+                project(item, ("id", "event", "action_name", "enabled", "dry_run"))
+                for item in webhooks.list_rules()
+            ] if admin and account_id == DEFAULT_ACCOUNT_ID else [],
+            "webhooks_events": [
+                project(item, ("id", "timestamp", "event", "rule_id", "action_name", "status", "dry_run"))
+                for item in webhooks.list_deliveries()
+            ] if admin and account_id == DEFAULT_ACCOUNT_ID else [],
+            "accounts": [item for item in accounts_reg.list_accounts() if item["id"] == account_id],
+            "events": events,
+        })
+
     @mcp.custom_route("/mapping", methods=["GET"])
     async def get_mapping(request: Request) -> JSONResponse:
-        acc_filter = request.query_params.get("account_id", "").strip().lstrip("@").lower()
+        acc_filter = _request_account_hint(request)
         target_reg = registry.for_account(acc_filter) if acc_filter else registry
         actions_by_name = {a.name: a for a in target_reg.list_actions()}
         added_set = set(manager.last_diff.get("added", []))
         overlay_ids = {op["operation_id"] for op in manager.list_overlay_ops()}
         items: list[dict[str, JsonValue]] = []
         for tool in target_reg.list():
-            schema_bytes, schema_tokens = estimate_tokens(tool.input_schema)
+            schema_bytes, schema_tokens = metrics.tool_schema_size(target_reg, tool)
             entry: dict[str, JsonValue] = {
                 "source": tool.source,
+                **target_reg.official_mcp_coverage(tool),
                 "name": tool.name,
                 "method": tool.method,
                 "path": tool.path,
@@ -1276,10 +1412,19 @@ def create_gateway(
             return JSONResponse({"error": "Reload failed. See gateway logs."}, status_code=422)
 
     http_app = mcp.http_app(path="/mcp", transport="streamable-http", stateless_http=True, json_response=True)
-    return ProductionMiddleware(
+    secured_app = ProductionMiddleware(
         http_app,
         rate_limit_rpm=cfg.rate_limit_rpm,
         trust_proxy_headers=cfg.trust_proxy_headers,
+        trusted_proxies=trusted_proxies,
+    )
+    return CORSMiddleware(
+        secured_app,
+        allow_origins=[origin.strip() for origin in cfg.cors_allow_origins.split(",") if origin.strip()],
+        allow_methods=["GET", "POST", "DELETE"],
+        allow_headers=["Authorization", "Content-Type", "X-Admin-Key", "X-Account-Id", "X-Agent-Role",
+                       "X-Agent-Name", "Mcp-Session-Id", "MCP-Protocol-Version", "Last-Event-ID"],
+        expose_headers=["Mcp-Session-Id"],
     )
 
 

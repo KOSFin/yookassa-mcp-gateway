@@ -19,14 +19,34 @@ class ActionPack:
     target: str
     actions: tuple[CustomAction, ...]
 
-    def required_tools(self) -> set[str]:
-        needed: set[str] = set()
-        for act in self.actions:
-            for step in act.plan.get("steps", []):
-                if isinstance(step, dict) and isinstance(step.get("tool"), str):
-                    needed.add(step["tool"])
-        return needed
 
+HACKATHON_REFUND_ACTION = "yk_refund_with_receipt"
+
+
+def _hackathon_action(
+    name: str, description: str, properties: dict[str, Any], steps: list[dict[str, Any]],
+) -> CustomAction:
+    return CustomAction(
+        name=name,
+        description=description,
+        tags=("Official MCP", "Custom"),
+        input_schema={
+            "type": "object",
+            "properties": properties,
+            "required": list(properties),
+            "additionalProperties": False,
+        },
+        plan={"steps": steps, "return": [step["id"] for step in steps]},
+    )
+
+
+_AMOUNT = {
+    "type": "object",
+    "properties": {"value": {"type": "string"}, "currency": {"type": "string"}},
+    "required": ["value", "currency"],
+}
+_RECEIPT = {"type": "object", "description": "Чек 54-ФЗ с данными покупателя и позициями продажи или возврата"}
+_STRING = {"type": "string", "minLength": 1}
 
 PACKS: tuple[ActionPack, ...] = (
     ActionPack(
@@ -171,7 +191,7 @@ PACKS: tuple[ActionPack, ...] = (
         id="yookassa_sandbox_mcp",
         title="ЮKassa Песочница (Official MCP)",
         description="Сценарии поверх официального MCP ЮKassa (yk_*): выставление счёта с корзиной и проверкой статуса за 1 вызов и сводка платежей/возвратов.",
-        target="Official YooKassa MCP (https://mcp.yookassa.ru)",
+        target="Official YooKassa MCP (https://mcp.yookassa.ru/hackathon)",
         actions=(
             CustomAction(
                 name="yk_create_and_inspect_invoice",
@@ -229,12 +249,73 @@ PACKS: tuple[ActionPack, ...] = (
                 input_schema={"type": "object", "properties": {}, "additionalProperties": False},
                 plan={
                     "steps": [
-                        {"id": "payments", "tool": "yk_get_payments", "arguments": {}},
-                        {"id": "refunds", "tool": "yk_get_refunds", "on_error": "continue", "arguments": {}},
+                        {"id": "payments", "tool": "yk_get_payments_list", "arguments": {}},
+                        {"id": "refunds", "tool": "yk_get_refunds_list", "on_error": "continue", "arguments": {}},
                     ],
                     "on_error": "continue",
                     "return": ["payments", "refunds"],
                 },
+            ),
+        ),
+    ),
+    ActionPack(
+        id="yookassa_hackathon_pro",
+        title="ЮKassa Hackathon Pro",
+        description="Платёж с чеком, автоплатёж, аудит, возврат с подтверждением и гибридный capture.",
+        target="Official YooKassa MCP (https://mcp.yookassa.ru/hackathon) + YooKassa API v3",
+        actions=(
+            _hackathon_action(
+                "yk_payment_with_saved_method",
+                "Создать платёж с чеком 54-ФЗ и запросить сохранение способа оплаты.",
+                {"amount": _AMOUNT, "receipt": _RECEIPT},
+                [{"id": "payment", "tool": "yk_create_payment", "arguments": {
+                    "amount": {"$input": "amount"}, "receipt": {"$input": "receipt"},
+                    "save_payment_method": True,
+                }}],
+            ),
+            _hackathon_action(
+                "yk_repeat_payment",
+                "Повторить платёж с чеком по ранее сохранённому payment_method_id.",
+                {"amount": _AMOUNT, "receipt": _RECEIPT, "payment_method_id": _STRING},
+                [{"id": "payment", "tool": "yk_create_payment", "arguments": {
+                    "amount": {"$input": "amount"}, "receipt": {"$input": "receipt"},
+                    "payment_method_id": {"$input": "payment_method_id"},
+                }}],
+            ),
+            _hackathon_action(
+                "yk_payment_audit",
+                "Получить детали платежа, связанные чеки и список возвратов.",
+                {"payment_id": _STRING},
+                [
+                    {"id": "payment", "tool": "yk_get_payment", "arguments": {"id": {"$input": "payment_id"}}},
+                    {"id": "receipts", "tool": "yk_get_receipts", "arguments": {"payment_id": {"$input": "payment_id"}}},
+                    {"id": "refunds", "tool": "yk_get_refunds_list", "arguments": {"payment_id": {"$input": "payment_id"}}},
+                ],
+            ),
+            _hackathon_action(
+                HACKATHON_REFUND_ACTION,
+                "Проверьте возврат с чеком через dry_run. Выполнение требует подтверждения оператором.",
+                {"payment_id": _STRING, "amount": _AMOUNT, "receipt": _RECEIPT},
+                [{"id": "refund", "tool": "yk_create_refund", "arguments": {
+                    "payment_id": {"$input": "payment_id"}, "amount": {"$input": "amount"},
+                    "receipt": {"$input": "receipt"},
+                }}],
+            ),
+            _hackathon_action(
+                "yk_capture_waiting_payment",
+                "Найти ожидающий платёж через MCP и подтвердить его на найденную сумму через REST API v3.",
+                {},
+                [
+                    {"id": "waiting", "tool": "yk_get_payments_list", "arguments": {
+                        "status": "waiting_for_capture", "limit": 1,
+                    }},
+                    {"id": "capture", "tool": "post_payments_payment_id_capture",
+                     "when": {"ref": "waiting.items.0.status", "eq": "waiting_for_capture"},
+                     "arguments": {
+                         "payment_id": {"$ref": "waiting.items.0.id"},
+                         "body": {"amount": {"$ref": "waiting.items.0.amount"}},
+                     }},
+                ],
             ),
         ),
     ),
@@ -243,15 +324,43 @@ PACKS: tuple[ActionPack, ...] = (
 PACKS_BY_ID: dict[str, ActionPack] = {pack.id: pack for pack in PACKS}
 
 
+def _resolve_pack(pack: ActionPack, registry: ToolRegistry) -> tuple[list[CustomAction], list[str]]:
+    available = {tool.name for tool in registry.list()}
+    missing: set[str] = set()
+    resolved: list[CustomAction] = []
+    for action in pack.actions:
+        steps = []
+        for raw_step in action.plan["steps"]:
+            step = dict(raw_step)
+            name = step["tool"]
+            if name.startswith("yk_"):
+                upstream_name = registry.upstream_tool_name(name.removeprefix("yk_"))
+                if upstream_name is None:
+                    missing.add(name)
+                else:
+                    step["tool"] = upstream_name
+                    properties = registry.get(upstream_name).input_schema.get("properties", {})
+                    if name == "yk_get_payment" and "id" not in properties and "payment_id" in properties:
+                        step["arguments"] = {"payment_id": step["arguments"]["id"]}
+                    if pack.id == "yookassa_hackathon_pro":
+                        for argument in step["arguments"]:
+                            if argument not in properties:
+                                missing.add(f"{upstream_name}.{argument}")
+            elif name not in available:
+                missing.add(name)
+            steps.append(step)
+        resolved.append(replace(action, plan={**action.plan, "steps": steps}))
+    return resolved, sorted(missing)
+
+
 def list_packs(registry: ToolRegistry, account_id: str | None = None) -> list[dict[str, Any]]:
-    available = {t.name for t in registry.list()}
     installed_custom = {
         a.name
         for a in registry.list_actions(account_id=account_id)
     }
     out: list[dict[str, Any]] = []
     for pack in PACKS:
-        missing = sorted(pack.required_tools() - available)
+        _, missing = _resolve_pack(pack, registry)
         out.append(
             {
                 "id": pack.id,
@@ -282,13 +391,13 @@ def install_pack(
     store: ActionStore | None = None,
     *,
     account_id: str = DEFAULT_ACCOUNT_ID,
+    preserve_existing: bool = False,
 ) -> dict[str, Any]:
     pack = PACKS_BY_ID.get(pack_id)
     if pack is None:
         raise ValueError(f"Неизвестный пакет действий: {pack_id}")
 
-    available = {t.name for t in registry.list()}
-    missing = sorted(pack.required_tools() - available)
+    actions, missing = _resolve_pack(pack, registry)
     if missing:
         raise ValueError(
             f"Пакет '{pack_id}' несовместим с текущим OpenAPI. Отсутствуют операции: {', '.join(missing)}"
@@ -296,7 +405,10 @@ def install_pack(
 
     clean_acc = str(account_id or DEFAULT_ACCOUNT_ID).strip() or DEFAULT_ACCOUNT_ID
     installed: list[str] = []
-    for raw_action in pack.actions:
+    existing = {action.name for action in registry.list_actions(clean_acc)} if preserve_existing else set()
+    for raw_action in actions:
+        if raw_action.name in existing:
+            continue
         action = replace(raw_action, account_id=clean_acc)
         registry.register_action(action)
         if store is not None:

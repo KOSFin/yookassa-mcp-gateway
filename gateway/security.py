@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import ipaddress
 import json
@@ -48,21 +47,44 @@ def parse_allowed_cidrs(raw: str) -> tuple[IPNetwork, ...]:
     return tuple(networks)
 
 
-def _client_ip_from_headers(headers: dict[str, str], client_host: str, trust_proxy_headers: bool) -> str:
-    if trust_proxy_headers:
-        xff = headers.get("x-forwarded-for", "").strip()
-        if xff:
-            return xff.split(",", 1)[0].strip()
-        x_real = headers.get("x-real-ip", "").strip()
-        if x_real:
-            return x_real
+DEFAULT_TRUSTED_PROXIES = parse_allowed_cidrs("127.0.0.0/8,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
+
+
+def _client_ip_from_headers(
+    headers: dict[str, str],
+    client_host: str,
+    trust_proxy_headers: bool,
+    trusted_proxies: tuple[IPNetwork, ...] = (),
+) -> str:
+    if not trust_proxy_headers and not trusted_proxies:
+        return client_host
+    networks = trusted_proxies or DEFAULT_TRUSTED_PROXIES
+    try:
+        if not any(ipaddress.ip_address(client_host) in net for net in networks):
+            return client_host
+        # The trusted ingress must strip or overwrite client-supplied CF-Connecting-IP.
+        cf_ip = headers.get("cf-connecting-ip", "").strip()
+        for hop in reversed(headers.get("x-forwarded-for", "").split(",")):
+            if not hop.strip():
+                continue
+            address = ipaddress.ip_address(hop.strip())
+            if not any(address in net for net in networks):
+                return str(address)
+        if cf_ip:
+            return str(ipaddress.ip_address(cf_ip))
+    except ValueError:
+        pass
     return client_host
 
 
-def extract_client_ip(request: Request, trust_proxy_headers: bool) -> str:
+def extract_client_ip(
+    request: Request,
+    trust_proxy_headers: bool,
+    trusted_proxies: tuple[IPNetwork, ...] = (),
+) -> str:
     headers = {k.lower(): v for k, v in request.headers.items()}
     host = request.client.host if request.client else ""
-    return _client_ip_from_headers(headers, host, trust_proxy_headers)
+    return _client_ip_from_headers(headers, host, trust_proxy_headers, trusted_proxies)
 
 
 def verify_admin_request(request: Request, admin_api_key: str) -> bool:
@@ -86,6 +108,7 @@ def verify_webhook_request(
     secret: str,
     allowed_cidrs: tuple[IPNetwork, ...],
     trust_proxy_headers: bool,
+    trusted_proxies: tuple[IPNetwork, ...] = (),
 ) -> tuple[bool, str]:
     """Verify YooKassa webhook shared secret and/or source CIDR allow-list."""
     if secret:
@@ -97,7 +120,7 @@ def verify_webhook_request(
             return False, "Неверный или отсутствующий секрет вебхука (WEBHOOK_SECRET)"
 
     if allowed_cidrs:
-        client_ip_raw = extract_client_ip(request, trust_proxy_headers)
+        client_ip_raw = extract_client_ip(request, trust_proxy_headers, trusted_proxies)
         try:
             ip_obj = ipaddress.ip_address(client_ip_raw)
         except ValueError:
@@ -150,10 +173,14 @@ class ProductionMiddleware:
         *,
         rate_limit_rpm: int = 0,
         trust_proxy_headers: bool = False,
+        trusted_proxies: tuple[IPNetwork, ...] = (),
     ) -> None:
         self.app = app
         self.limiter = SlidingWindowRateLimiter(rate_limit_rpm)
         self.trust_proxy_headers = trust_proxy_headers
+        self.trusted_proxies = trusted_proxies
+        self.login_limiter = SlidingWindowRateLimiter(min(rate_limit_rpm, 30))
+        self.ui_limiter = SlidingWindowRateLimiter(max(rate_limit_rpm, 60))
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope.get("type") != "http":
@@ -168,17 +195,18 @@ class ProductionMiddleware:
         request_id = incoming_rid if _SAFE_REQ_ID_RE.fullmatch(incoming_rid) else uuid4().hex[:16]
 
         if self.limiter.enabled and (
-            path == "/mcp" or path.startswith("/mcp/") or path.startswith("/api/") or path == "/webhooks/yookassa"
+            path == "/mcp" or path.startswith("/mcp/") or path.startswith("/api/")
+            or path in {"/webhooks/yookassa", "/mapping", "/metrics", "/accounts/login"}
         ):
-            auth = headers.get("authorization", "").strip()
-            if auth.lower().startswith("bearer ") and len(auth) > 7:
-                key = "tok:" + hashlib.sha256(auth[7:].strip().encode("utf-8")).hexdigest()[:16]
-            else:
-                client_tuple = scope.get("client")
-                client_host = client_tuple[0] if isinstance(client_tuple, tuple) and client_tuple else ""
-                key = "ip:" + _client_ip_from_headers(headers, client_host, self.trust_proxy_headers)
-
-            allowed, retry_after = self.limiter.allow(key)
+            client_tuple = scope.get("client")
+            client_host = client_tuple[0] if client_tuple else ""
+            key = _client_ip_from_headers(headers, client_host, self.trust_proxy_headers, self.trusted_proxies)
+            limiter = self.limiter
+            if path == "/accounts/login":
+                limiter = self.login_limiter
+            elif path in {"/mapping", "/metrics", "/api/dashboard"}:
+                limiter = self.ui_limiter
+            allowed, retry_after = limiter.allow(key)
             if not allowed:
                 body = json.dumps(
                     {

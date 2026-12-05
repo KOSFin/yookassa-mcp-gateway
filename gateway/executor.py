@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import re
-from typing import TYPE_CHECKING, Annotated, Any, Iterator, Literal
+from typing import Callable, TYPE_CHECKING, Annotated, Any, Iterator, Literal
 
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationInfo, field_validator, model_validator
 
 if TYPE_CHECKING:
     from gateway.policy import ApprovalPolicy
+    from gateway.compiler import Tool
     from gateway.registry import ToolRegistry
 
 MAX_STEPS = 50
@@ -342,6 +343,7 @@ async def execute_plan_with_stats(
     action_inputs: dict[str, JsonValue] | None = None,
     _depth: int = 0,
     _call_budget: list[int] | None = None,
+    _before_call: Callable[[Tool, dict[str, JsonValue]], None] | None = None,
 ) -> tuple[dict[str, JsonValue], int]:
     if _depth > MAX_ACTION_DEPTH:
         raise ValueError(f"Custom action nesting exceeded maximum depth ({MAX_ACTION_DEPTH})")
@@ -386,7 +388,7 @@ async def execute_plan_with_stats(
                         raise ValueError("Resolved arguments must be an object")
                     batch_results.append(
                         await registry.call(
-                            step.tool, arguments, _depth=_depth, _call_budget=budget
+                            step.tool, arguments, _depth=_depth, _call_budget=budget, _before_call=_before_call
                         )
                     )
                 except ValueError as exc:
@@ -404,7 +406,7 @@ async def execute_plan_with_stats(
                 if not isinstance(arguments, dict):
                     raise ValueError("Resolved arguments must be an object")
                 results[step.id] = await registry.call(
-                    step.tool, arguments, _depth=_depth, _call_budget=budget
+                    step.tool, arguments, _depth=_depth, _call_budget=budget, _before_call=_before_call
                 )
             except ValueError as exc:
                 if effective_on_error == "continue":
@@ -422,6 +424,7 @@ async def execute_plan(
     action_inputs: dict[str, JsonValue] | None = None,
     _depth: int = 0,
     _call_budget: list[int] | None = None,
+    _before_call: Callable[[Tool, dict[str, JsonValue]], None] | None = None,
 ) -> dict[str, JsonValue]:
     result, _ = await execute_plan_with_stats(
         plan,
@@ -429,6 +432,7 @@ async def execute_plan(
         action_inputs=action_inputs,
         _depth=_depth,
         _call_budget=_call_budget,
+        _before_call=_before_call,
     )
     return result
 
@@ -527,11 +531,11 @@ async def _dry_run_inner(
     affected_ids: set[str],
     counters: dict[str, int],
     budget: list[int],
+    before_call: Callable[[Tool, dict[str, JsonValue]], None] | None = None,
     action_inputs: dict[str, JsonValue] | None = None,
     prefix: str = "",
     _depth: int = 0,
 ) -> dict[str, JsonValue]:
-    from gateway.compiler import Tool
     from gateway.policy import RISKY_NAME_PATTERN, _extract_amount_minor_units, is_read_only_tool
 
     if _depth > MAX_ACTION_DEPTH:
@@ -551,7 +555,9 @@ async def _dry_run_inner(
         arguments: dict[str, JsonValue],
     ) -> JsonValue:
         effective_on_error = step.on_error or plan.on_error
-        tool: Tool = registry.get(step.tool)
+        tool = registry.get(step.tool)
+        if before_call is not None:
+            before_call(tool, arguments)
 
         if step.tool in custom_actions:
             action = custom_actions[step.tool]
@@ -569,6 +575,7 @@ async def _dry_run_inner(
                 affected_ids=affected_ids,
                 counters=counters,
                 budget=budget,
+                before_call=before_call,
                 action_inputs=arguments,
                 prefix=f"{step_id_label}.",
                 _depth=_depth + 1,
@@ -741,6 +748,7 @@ async def dry_run_plan(
     registry: ToolRegistry,
     *,
     policy: ApprovalPolicy | None = None,
+    before_call: Callable[[Tool, dict[str, JsonValue]], None] | None = None,
 ) -> tuple[dict[str, JsonValue], int]:
     """Simulate a plan: execute read-only GET steps, intercept all mutations, and return an impact report."""
     amount_threshold = policy.amount_threshold if policy is not None else 10000
@@ -759,6 +767,7 @@ async def dry_run_plan(
         affected_ids=affected_ids,
         counters=counters,
         budget=budget,
+        before_call=before_call,
     )
 
     risky_count = sum(1 for m in planned_mutations if m["risk_reasons"])
@@ -778,7 +787,10 @@ async def dry_run_plan(
             "affected_ids": sorted(affected_ids),
             "total_amount_minor": counters["total_amount_minor"],
             "risky_steps_count": risky_count,
-            "would_require_approval": bool(policy and policy.enabled and risky_count > 0),
+            "would_require_approval": bool(policy and (
+                (policy.enabled and risky_count > 0)
+                or policy.inspect_plan(plan, registry, only_required=not policy.enabled)
+            )),
         },
         "planned_mutations": planned_mutations,
         "read_results": read_results,

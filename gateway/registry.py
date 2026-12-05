@@ -6,9 +6,11 @@ import asyncio
 import hashlib
 import json
 import time
+from contextlib import contextmanager, nullcontext
 from copy import copy
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from threading import Lock
+from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -21,9 +23,22 @@ from referencing import Registry
 from gateway.actions import ACTION_NAME_RE, DEFAULT_ACCOUNT_ID, CustomAction
 from gateway.compiler import PATH_PARAMETER, Tool
 from gateway.executor import Plan, execute_plan
+from gateway.policy import is_read_only_tool
 
 if TYPE_CHECKING:
     from gateway.upstream import UpstreamMCPBridge
+
+OFFICIAL_MCP_OPERATIONS = {
+    ("POST", "/payments"): "create_payment",
+    ("GET", "/payments"): "get_payments_list",
+    ("GET", "/payments/{payment_id}"): "get_payment",
+    ("POST", "/refunds"): "create_refund",
+    ("GET", "/refunds"): "get_refunds_list",
+    ("GET", "/refunds/{refund_id}"): "get_refund",
+    ("GET", "/receipts"): "get_receipts",
+    ("POST", "/invoices"): "create_invoice",
+    ("GET", "/invoices/{invoice_id}"): "get_invoice",
+}
 
 LOCAL_SCHEMAS = Registry()
 
@@ -98,6 +113,8 @@ class DuplicateGuard:
         self.window_secs = max(0.0, float(window_secs))
         self.max_entries = max_entries
         self._recent: dict[str, tuple[float, str]] = {}
+        self._in_flight: set[str] = set()
+        self._lock = Lock()
 
     @staticmethod
     def _fingerprint(tool_name: str, arguments: dict[str, Any]) -> str:
@@ -118,91 +135,75 @@ class DuplicateGuard:
         for k in expired:
             self._recent.pop(k, None)
 
-    def check(self, tool_name: str, arguments: dict[str, Any]) -> None:
-        if self.window_secs <= 0:
-            return
-        now = time.monotonic()
-        self._prune(now)
+    @contextmanager
+    def reserve(self, tool_name: str, arguments: dict[str, Any], *, remember: bool = True):
         key = self._fingerprint(tool_name, arguments)
-        hit = self._recent.get(key)
-        if hit is not None:
-            _, prev_id = hit
-            id_note = f" (предыдущий результат id={prev_id})" if prev_id else ""
-            raise ValueError(
-                f"Обнаружен повторный изменяющий вызов {tool_name} за последние {int(self.window_secs)}с"
-                f"{id_note}. Чтобы избежать двойного списания/возврата, не дублируйте запрос; "
-                "если это намеренно новая операция, передайте явный Idempotence-Key или измените параметры."
-            )
+        with self._lock:
+            self._prune(time.monotonic())
+            hit = self._recent.get(key)
+            if key in self._in_flight or (remember and hit is not None):
+                prev_id = hit[1] if hit else ""
+                id_note = f" (предыдущий результат id={prev_id})" if prev_id else ""
+                raise ValueError(f"Обнаружен повторный изменяющий вызов {tool_name}{id_note}.")
+            self._in_flight.add(key)
 
-    def record(self, tool_name: str, arguments: dict[str, Any], result: Any) -> None:
-        if self.window_secs <= 0:
-            return
-        now = time.monotonic()
-        self._prune(now)
-        prev_id = ""
-        if isinstance(result, dict) and isinstance(result.get("id"), (str, int)):
-            prev_id = str(result["id"])
-        if len(self._recent) >= self.max_entries:
-            oldest_key = min(self._recent.items(), key=lambda item: item[1][0])[0]
-            self._recent.pop(oldest_key, None)
-        self._recent[self._fingerprint(tool_name, arguments)] = (now, prev_id)
+        def record(result: Any) -> None:
+            if not remember or self.window_secs <= 0:
+                return
+            prev_id = ""
+            if isinstance(result, dict) and isinstance(result.get("id"), (str, int)):
+                prev_id = str(result["id"])
+            with self._lock:
+                now = time.monotonic()
+                self._prune(now)
+                if len(self._recent) >= self.max_entries:
+                    oldest_key = min(self._recent, key=lambda item: self._recent[item][0])
+                    self._recent.pop(oldest_key)
+                self._recent[key] = (now, prev_id)
+
+        try:
+            yield record
+        finally:
+            with self._lock:
+                self._in_flight.remove(key)
 
 
-def _truncate_response_payload(raw_bytes: bytes, max_bytes: int, response: httpx.Response) -> JsonValue:
+def _truncate_response_payload(
+    raw_bytes: bytes, max_bytes: int, response: httpx.Response | None = None, *, payload: JsonValue = None,
+) -> JsonValue:
+    if response is not None:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = response.text
+    if len(raw_bytes) <= max_bytes:
+        return payload
     hint = "Ответ API превысил лимит размера — используйте параметры фильтрации/limit."
-    try:
-        payload = response.json()
-    except ValueError:
-        text = response.text
-        return {
-            "_truncated": True,
-            "_hint": hint,
-            "raw_bytes": len(raw_bytes),
-            "preview": text[:4000],
-        }
-
-    if isinstance(payload, list):
-        kept: list[Any] = []
-        used = 128
-        for item in payload:
-            item_len = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 2
-            if used + item_len > max_bytes and kept:
+    items = payload.get("items") if isinstance(payload, dict) else payload
+    if isinstance(items, list):
+        kept: list[JsonValue] = []
+        output = {"_truncated": True, "_hint": hint, "total_items": len(items), "items": kept}
+        # Allow room for whitespace added by JSON encoders.
+        used = len(json.dumps(output, ensure_ascii=False).encode("utf-8")) + 16
+        if isinstance(payload, dict):
+            for key, value in payload.items():
+                if key == "items" or key in output:
+                    continue
+                size = len(json.dumps({key: value}, ensure_ascii=False).encode("utf-8")) + 2
+                if used + size <= max_bytes:
+                    output[key] = value
+                    used += size
+        for item in items:
+            size = len(json.dumps(item, ensure_ascii=False).encode("utf-8")) + 2
+            if used + size > max_bytes:
                 break
             kept.append(item)
-            used += item_len
-        return {
-            "_truncated": True,
-            "_hint": hint,
-            "total_items": len(payload),
-            "items": kept,
-        }
+            used += size
+        return output
 
-    if isinstance(payload, dict) and isinstance(payload.get("items"), list):
-        orig_items = payload["items"]
-        kept = []
-        base_meta = {k: v for k, v in payload.items() if k != "items"}
-        used = len(json.dumps(base_meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 160
-        for item in orig_items:
-            item_len = len(json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 2
-            if used + item_len > max_bytes and kept:
-                break
-            kept.append(item)
-            used += item_len
-        return {
-            **base_meta,
-            "_truncated": True,
-            "_hint": hint,
-            "total_items": len(orig_items),
-            "items": kept,
-        }
-
-    preview_text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))[:4000]
-    return {
-        "_truncated": True,
-        "_hint": hint,
-        "raw_bytes": len(raw_bytes),
-        "preview": preview_text,
-    }
+    # Escaping quotes, slashes and control characters can expand the preview.
+    preview = raw_bytes[: (max_bytes - 256) // 6].decode("utf-8", errors="ignore")
+    return {"_truncated": True, "_hint": hint, "raw_bytes": len(raw_bytes), "preview": preview}
 
 
 def _action_as_tool(action: CustomAction) -> Tool:
@@ -240,15 +241,18 @@ class ToolRegistry:
         self._default_headers = dict(default_headers or {})
         self.max_response_bytes = max(4096, int(max_response_bytes))
         self._dup_guard = DuplicateGuard(dedup_window_secs)
+        self.spec_hash: str | None = None
+        self.upstream_signature = ""
         self._openapi_tools: dict[str, Tool] = {}
         self._upstream_tools: dict[str, Tool] = {}
         self._upstream_remote_names: dict[str, str] = {}
         self._upstream_bridge: UpstreamMCPBridge | None = None
         self._custom_actions: dict[tuple[str, str], CustomAction] = {}
 
-    def replace(self, tools: tuple[Tool, ...]) -> None:
+    def replace(self, tools: tuple[Tool, ...], *, spec_hash: str | None = None) -> None:
         """Atomically replace compiled OpenAPI tools while preserving upstream MCP tools and custom actions."""
         self._openapi_tools = {tool.name: tool for tool in tools}
+        self.spec_hash = spec_hash
 
     def replace_upstream(
         self,
@@ -267,11 +271,15 @@ class ToolRegistry:
                 while local_name in self._openapi_tools or local_name in new_upstream:
                     local_name = f"mcp_{local_name}"
                 tool = replace(tool, name=local_name)
-            new_upstream[local_name] = tool
+            new_upstream[local_name] = replace(tool, upstream_name=remote_name)
             new_remote[local_name] = remote_name
         self._upstream_tools = new_upstream
         self._upstream_remote_names = new_remote
         self._upstream_bridge = bridge
+        payload = [(t.name, new_remote[t.name], t.description, t.input_schema) for t in new_upstream.values()]
+        self.upstream_signature = hashlib.sha256(
+            json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
+        ).hexdigest()
 
     def snapshot(self) -> "ToolRegistry":
         snap = copy(self)
@@ -429,6 +437,16 @@ class ToolRegistry:
         self._custom_actions.clear()
         return count
 
+    def upstream_tool_name(self, remote_name: str) -> str | None:
+        return next((name for name, remote in self._upstream_remote_names.items() if remote == remote_name), None)
+
+    def official_mcp_coverage(self, tool: Tool) -> dict[str, JsonValue]:
+        if tool.source != "openapi":
+            return {}
+        remote = OFFICIAL_MCP_OPERATIONS.get((tool.method, tool.path))
+        name = self.upstream_tool_name(remote) if remote else None
+        return {"covered_by_official_mcp": True, "official_mcp_tool": name} if name else {}
+
     def catalog_summary(self) -> list[dict[str, Any]]:
         return [
             {
@@ -439,6 +457,7 @@ class ToolRegistry:
                 "summary": tool.summary or tool.description,
                 "required_args": list(tool.input_schema.get("required", [])),
                 "source": tool.source,
+                **self.official_mcp_coverage(tool),
             }
             for tool in self.list()
         ]
@@ -450,6 +469,7 @@ class ToolRegistry:
         *,
         _depth: int = 0,
         _call_budget: list[int] | None = None,
+        _before_call: Callable[[Tool, dict[str, JsonValue]], None] | None = None,
     ) -> JsonValue:
         tool = self.get(name)
         error = next(Draft202012Validator(tool.input_schema, registry=LOCAL_SCHEMAS).iter_errors(arguments), None)
@@ -459,11 +479,22 @@ class ToolRegistry:
                 f'Проверьте аргументы через search(names=["{name}"], include_schemas=True).'
             )
 
+        if _before_call is not None:
+            _before_call(tool, arguments)
+
         if name in self._upstream_tools:
             if self._upstream_bridge is None:
                 raise ValueError(f"Upstream MCP bridge is not configured for {name}")
             remote_name = self._upstream_remote_names.get(name, name)
-            return await self._upstream_bridge.call_tool(remote_name, arguments)
+            reservation = (
+                nullcontext() if is_read_only_tool(tool) else self._dup_guard.reserve(tool.name, arguments)
+            )
+            with reservation as record:
+                result = await self._upstream_bridge.call_tool(remote_name, arguments)
+                if record is not None:
+                    record(result)
+            raw = json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            return _truncate_response_payload(raw, self.max_response_bytes, payload=result)
 
         action = self._lookup_action(name)
         if action is not None:
@@ -471,10 +502,11 @@ class ToolRegistry:
             plan_obj = Plan.model_validate(action.plan, context={"input_keys": input_keys})
             return await execute_plan(
                 plan_obj,
-                self.for_account(action.account_id),
+                self if action.account_id == "*" else self.for_account(action.account_id),
                 action_inputs=arguments,
                 _depth=_depth + 1,
                 _call_budget=_call_budget,
+                _before_call=_before_call,
             )
 
         path_values: dict[str, str] = {}
@@ -522,8 +554,6 @@ class ToolRegistry:
         headers.update(self._default_headers)
 
         is_mutating = tool.method in MUTATING_METHODS
-        if is_mutating and not explicit_idempotence:
-            self._dup_guard.check(tool.name, arguments)
 
         path = PATH_PARAMETER.sub(lambda match: path_values[match[1]], tool.path)
         options: dict[str, Any] = {}
@@ -539,42 +569,46 @@ class ToolRegistry:
         max_attempts = 1 + (len(_GET_RETRY_DELAYS) if can_retry else 0)
         response: httpx.Response | None = None
 
-        for attempt in range(max_attempts):
-            try:
-                response = await self.http.request(
-                    tool.method, self.base_url + path, params=query, follow_redirects=False, **options
-                )
-            except (httpx.ConnectError, httpx.ReadTimeout) as exc:
-                if can_retry and attempt < max_attempts - 1:
+        reservation = (
+            self._dup_guard.reserve(tool.name, arguments, remember=not explicit_idempotence)
+            if is_mutating else nullcontext()
+        )
+        with reservation as record:
+            for attempt in range(max_attempts):
+                try:
+                    response = await self.http.request(
+                        tool.method, self.base_url + path, params=query, follow_redirects=False, **options
+                    )
+                except (httpx.ConnectError, httpx.ReadTimeout) as exc:
+                    if can_retry and attempt < max_attempts - 1:
+                        await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
+                        continue
+                    raise ValueError(
+                        f"Внешний API недоступен или превышен таймаут ({exc.__class__.__name__}) — повторите позже."
+                    ) from None
+                except httpx.RequestError:
+                    raise ValueError("REST API request failed — проверьте доступность REST_BASE_URL.") from None
+
+                if can_retry and response.status_code in RETRYABLE_STATUSES and attempt < max_attempts - 1:
                     await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
                     continue
-                raise ValueError(
-                    f"Внешний API недоступен или превышен таймаут ({exc.__class__.__name__}) — повторите позже."
-                ) from None
-            except httpx.RequestError:
-                raise ValueError("REST API request failed — проверьте доступность REST_BASE_URL.") from None
+                break
 
-            if can_retry and response.status_code in RETRYABLE_STATUSES and attempt < max_attempts - 1:
-                await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
-                continue
-            break
-
-        assert response is not None
-        try:
-            response.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise ValueError(format_rest_error(tool.name, exc.response.status_code, exc.response)) from None
-
-        if not response.content:
-            parsed: JsonValue = None
-        elif len(response.content) > self.max_response_bytes:
-            parsed = _truncate_response_payload(response.content, self.max_response_bytes, response)
-        else:
+            assert response is not None
             try:
-                parsed = response.json()
-            except ValueError:
-                parsed = response.text
+                response.raise_for_status()
+            except httpx.HTTPStatusError as exc:
+                raise ValueError(format_rest_error(tool.name, exc.response.status_code, exc.response)) from None
 
-        if is_mutating and not explicit_idempotence:
-            self._dup_guard.record(tool.name, arguments, parsed)
+            if not response.content:
+                parsed: JsonValue = None
+            elif len(response.content) > self.max_response_bytes:
+                parsed = _truncate_response_payload(response.content, self.max_response_bytes, response)
+            else:
+                try:
+                    parsed = response.json()
+                except ValueError:
+                    parsed = response.text
+            if record is not None:
+                record(parsed)
         return parsed

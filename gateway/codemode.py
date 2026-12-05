@@ -118,9 +118,11 @@ def filter_catalog(
             t.lower() == wanted_tag or wanted_tag in t.lower() for t in tool.tags
         ):
             continue
+        coverage = registry.official_mcp_coverage(tool)
         if pattern is not None:
             haystack = f"{tool.name} {tool.method} {tool.path} {' '.join(tool.tags)} {tool.description}"
-            if not pattern.search(haystack):
+            official_name = coverage.get("official_mcp_tool")
+            if not (pattern.search(haystack) or (official_name and pattern.search(str(official_name)))):
                 continue
 
         entry: dict[str, JsonValue] = {
@@ -131,6 +133,7 @@ def filter_catalog(
             "description": tool.description,
             "required_args": list(tool.input_schema.get("required", [])),
             "source": tool.source,
+            **coverage,
         }
         if include_schemas:
             entry["input_schema"] = compact_schema(tool.input_schema) if compact else tool.input_schema
@@ -161,6 +164,7 @@ async def search_catalog(code: str, registry: ToolRegistry, monty: AsyncMonty) -
             "tags": list(tool.tags),
             "required_args": list(tool.input_schema.get("required", [])),
             "source": tool.source,
+            **registry.official_mcp_coverage(tool),
             "input_schema": tool.input_schema,
             "response_schema": tool.response_schema,
         }
