@@ -1,5 +1,6 @@
 services:
   gateway:
+    image: ghcr.io/kosfin/yookassa-mcp-gateway:latest
     build:
       context: .
       dockerfile: Dockerfile
