@@ -56,11 +56,19 @@ sequenceDiagram
 - заголовки `default_headers` (Basic/Bearer из `GatewayConfig`) накладываются поверх пользовательских аргументов последними;
 - при HTTP-ошибках `4xx/5xx` из JSON-ответа API аккуратно извлекается краткое сообщение (`detail` / `description` / `message` / `error`, до 200 символов).
 
-### Code Mode (песочница поиска) — [gateway/codemode.py](../gateway/codemode.py)
-Функция `search_catalog(code, registry, monty)` передаёт в изолированный подпроцесс `AsyncMonty` список словарей `tools` с ключами:
-`name`, `description`, `method`, `path`, `tags`, `input_schema`, `response_schema`.
+### Гибридный поиск (Regex/фильтры + Code Mode) — [gateway/codemode.py](../gateway/codemode.py)
 
-Агент сам фильтрует каталог на Python (например, по тегам или ключевым словам) и извлекает ровно те поля, которые нужны для построения плана. Подробности и ограничения см. в разделе «Безопасность».
+Инструмент `search` объединяет два взаимоисключающих режима работы по одному и тому же каталогу в памяти:
+
+1. **Серверный фильтр (`filter_catalog`)** — принимает `query` (regex, с безопасным экранированием при невалидном регулярном выражении), `names`, `tag`, `method` и `include_schemas` (по умолчанию `False`):
+   - По умолчанию возвращает только компактные метаданные (`name`, `method`, `path`, `tags`, `description`, `required_args`) — без тяжёлых JSON-схем.
+   - Поиск по `query` идёт по объединённой строке `"{name} {method} {path} {tags} {description}"`.
+   - Идеально для быстрого поиска ручек без риска синтаксических ошибок Python у небольших моделей.
+2. **Code Mode (`search_catalog`)** — принимает Python-выражение `code` и выполняет его в изолированном подпроцессе `AsyncMonty` над списком словарей `tools` с ключами:
+   `name`, `description`, `method`, `path`, `tags`, `input_schema`, `response_schema`.
+   - Незаменим, когда `include_schemas=True` превышает лимит 16 КиБ (например, `post_payments` в ЮKassa) или модели нужна произвольная проекция / агрегация по каталогу.
+
+Подробности и ограничения см. в разделе «Безопасность».
 
 ### Процессор планов — [gateway/executor.py](../gateway/executor.py)
 `Plan` и `execute_plan(plan, registry)` реализуют декларативный формат оркестрации нескольких REST-операций за один вызов `execute`:
