@@ -21,6 +21,7 @@ from gateway.actions import ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
 from gateway.executor import Plan, execute_plan
+from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
 from gateway.upstream import UpstreamMCPBridge
 from gateway.watcher import CatalogManager
@@ -114,6 +115,11 @@ def create_gateway(
     monty: AsyncMonty
     manager: CatalogManager
     store: ActionStore | None = None
+    policy = ApprovalPolicy(
+        enabled=cfg.require_approval,
+        amount_threshold=cfg.approval_amount_threshold,
+    )
+    approvals = ApprovalStore()
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
 
     @mcp.tool
@@ -154,8 +160,30 @@ def create_gateway(
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
+    async def _run_execute(plan: Plan, approval_id: str | None = None) -> dict[str, JsonValue]:
+        plan_dict = plan.model_dump(by_alias=True)
+        approved_item = None
+        if policy.enabled:
+            if approval_id is not None:
+                approved_item = approvals.consume_for_plan(approval_id, plan_dict)
+            else:
+                findings = policy.inspect_plan(plan, registry)
+                if findings:
+                    pending = approvals.create(plan_dict, findings)
+                    return {
+                        "status": "approval_required",
+                        "approval_id": pending.id,
+                        "message": "Операция требует подтверждения человеком в панели /ui или через POST /approvals/{id}/approve.",
+                        "risky_steps": pending.risky_steps,
+                    }
+        result = await execute_plan(plan, registry)
+        if approved_item is not None:
+            approved_item.status = "executed"
+            approved_item.result = result
+        return result
+
     @mcp.tool
-    async def execute(plan: Plan) -> dict[str, JsonValue]:
+    async def execute(plan: Plan, approval_id: str | None = None) -> dict[str, JsonValue]:
         """Run a declarative REST action plan:
         {"steps":[{"id":"p","tool":"discovered_name","arguments":{}}],"return":["p"]}.
         Works with both OpenAPI REST tools and saved custom actions. Supports:
@@ -165,9 +193,11 @@ def create_gateway(
           {"id":"r","tool":"get_receipt","for_each":{"$ref":"payments"},"arguments":{"receipt_id":{"$item":"receipt_id"}}}
         - "when":{"ref":"step.status","eq":"pending"} (eq, neq, in, exists)
         - "on_error":"stop" (default) or "continue" on the plan or individual step.
+        If Human-in-the-Loop approval is enabled and the plan is risky, returns
+        {"status":"approval_required","approval_id":...} until approved.
         """
         try:
-            return await execute_plan(plan, registry)
+            return await _run_execute(plan, approval_id=approval_id)
         except ValueError as exc:
             raise ToolError(str(exc)) from None
 
@@ -243,6 +273,69 @@ def create_gateway(
         if not (removed_mem or removed_disk):
             return JSONResponse({"error": f"Unknown custom action: {name}"}, status_code=404)
         return JSONResponse({"deleted": name})
+
+    @mcp.custom_route("/policy", methods=["GET", "POST"])
+    async def policy_route(request: Request) -> JSONResponse:
+        if request.method == "POST":
+            try:
+                body = await request.json()
+            except ValueError:
+                return JSONResponse({"error": "Expected JSON object"}, status_code=400)
+            if not isinstance(body, dict):
+                return JSONResponse({"error": "Expected JSON object"}, status_code=400)
+            if "enabled" in body:
+                if not isinstance(body["enabled"], bool):
+                    return JSONResponse({"error": "enabled must be boolean"}, status_code=400)
+                policy.enabled = body["enabled"]
+            if "amount_threshold" in body:
+                thr = body["amount_threshold"]
+                if not isinstance(thr, int) or isinstance(thr, bool) or thr < 0:
+                    return JSONResponse({"error": "amount_threshold must be a non-negative integer"}, status_code=400)
+                policy.amount_threshold = thr
+        return JSONResponse({"enabled": policy.enabled, "amount_threshold": policy.amount_threshold})
+
+    @mcp.custom_route("/approvals", methods=["GET"])
+    async def list_approvals(_: Request) -> JSONResponse:
+        return JSONResponse({"approvals": approvals.list_all(), "pending_count": approvals.pending_count()})
+
+    @mcp.custom_route("/approvals/{approval_id}/approve", methods=["POST"])
+    async def approve_action(request: Request) -> JSONResponse:
+        approval_id = request.path_params["approval_id"]
+        run_now = True
+        raw = await request.body()
+        if raw:
+            try:
+                body = await request.json()
+                if isinstance(body, dict) and "execute" in body:
+                    run_now = bool(body["execute"])
+            except ValueError:
+                return JSONResponse({"error": "Invalid JSON body"}, status_code=400)
+        try:
+            item = approvals.approve(approval_id)
+        except ValueError as exc:
+            status = 404 if "Unknown" in str(exc) else 409
+            return JSONResponse({"error": str(exc)}, status_code=status)
+        if not run_now:
+            return JSONResponse({"approval": item.to_dict(), "result": None})
+        try:
+            plan_obj = Plan.model_validate(item.plan)
+            result = await execute_plan(plan_obj, registry)
+            item.status = "executed"
+            item.result = result
+            return JSONResponse({"approval": item.to_dict(), "result": result})
+        except ValueError as exc:
+            item.error = str(exc)
+            return JSONResponse({"approval": item.to_dict(), "error": str(exc)}, status_code=422)
+
+    @mcp.custom_route("/approvals/{approval_id}/reject", methods=["POST"])
+    async def reject_action(request: Request) -> JSONResponse:
+        approval_id = request.path_params["approval_id"]
+        try:
+            item = approvals.reject(approval_id)
+        except ValueError as exc:
+            status = 404 if "Unknown" in str(exc) else 409
+            return JSONResponse({"error": str(exc)}, status_code=status)
+        return JSONResponse({"approval": item.to_dict()})
 
     @mcp.custom_route("/reload", methods=["POST"])
     async def reload(_: Request) -> JSONResponse:
