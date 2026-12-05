@@ -47,8 +47,11 @@ if [[ "$OVERWRITE" =~ ^[YyДд]$ ]]; then
   read -r -p "Режим [1]: " MODE
   MODE="${MODE:-1}"
 
-  read -r -p "Домен для HTTPS (например, mcp.myshop.ru) или оставьте пустым для доступа по IP (:80): " DOMAIN_INPUT
-  GATEWAY_DOMAIN="${DOMAIN_INPUT:-:80}"
+  read -r -p "Ваш домен за Nginx (например, mcp.myshop.ru) [mcp.example.com]: " GATEWAY_DOMAIN
+  GATEWAY_DOMAIN="${GATEWAY_DOMAIN:-mcp.example.com}"
+
+  read -r -p "Локальный порт на 127.0.0.1 для проксирования от Nginx [8000]: " GATEWAY_PORT
+  GATEWAY_PORT="${GATEWAY_PORT:-8000}"
 
   if [[ "$MODE" == "1" ]]; then
     read -r -p "ЮKassa shopId (REST_BASIC_AUTH_USER): " SHOP_ID
@@ -88,6 +91,7 @@ if [[ "$OVERWRITE" =~ ^[YyДд]$ ]]; then
   cat > .env <<EOF
 # Сгенерировано deploy/deploy.sh
 GATEWAY_DOMAIN=${GATEWAY_DOMAIN}
+GATEWAY_PORT=${GATEWAY_PORT}
 
 OPENAPI_SOURCE=${OPENAPI_SOURCE}
 REST_BASE_URL=${REST_BASE_URL}
@@ -126,7 +130,8 @@ else
   else
     MODE="1"
   fi
-  GATEWAY_DOMAIN="$(grep -E '^GATEWAY_DOMAIN=' .env | cut -d= -f2- || echo ':80')"
+  GATEWAY_DOMAIN="$(grep -E '^GATEWAY_DOMAIN=' .env | cut -d= -f2- || echo 'mcp.example.com')"
+  GATEWAY_PORT="$(grep -E '^GATEWAY_PORT=' .env | cut -d= -f2- || echo '8000')"
   ADMIN_API_KEY="$(grep -E '^ADMIN_API_KEY=' .env | cut -d= -f2- || true)"
   WEBHOOK_SECRET="$(grep -E '^WEBHOOK_SECRET=' .env | cut -d= -f2- || true)"
 fi
@@ -137,7 +142,7 @@ if [[ "$MODE" == "2" ]]; then
 fi
 
 echo
-echo "[*] Сборка и запуск контейнеров..."
+echo "[*] Сборка и запуск контейнеров проекта..."
 docker compose "${COMPOSE_ARGS[@]}" up -d --build --remove-orphans
 
 echo "[*] Ожидание готовности /ready..."
@@ -148,22 +153,19 @@ for i in $(seq 1 40); do
   sleep 1
 done
 
-SCHEME="https"
-HOST_LABEL="$GATEWAY_DOMAIN"
-if [[ "$GATEWAY_DOMAIN" == ":80" || -z "$GATEWAY_DOMAIN" ]]; then
-  SCHEME="http"
-  HOST_LABEL="<IP_ВАШЕГО_VPS>"
-fi
-
 echo
 echo "====================================================="
-echo " Шлюз успешно запущен!"
+echo " Контейнер шлюза запущен!"
 echo "====================================================="
-echo " Веб-дашборд (/ui):      ${SCHEME}://${HOST_LABEL}/ui"
-echo " MCP Endpoint (/mcp):    ${SCHEME}://${HOST_LABEL}/mcp"
-echo " Скачать SKILL.md:       ${SCHEME}://${HOST_LABEL}/skill"
-echo " Вебхук ЮKassa:          ${SCHEME}://${HOST_LABEL}/webhooks/yookassa?secret=${WEBHOOK_SECRET}"
-echo " ADMIN_API_KEY (для /ui): ${ADMIN_API_KEY}"
+echo " Локальный бинд:           127.0.0.1:${GATEWAY_PORT} (и порт 8000 в Docker-сети)"
+echo " Веб-дашборд (/ui):        https://${GATEWAY_DOMAIN}/ui"
+echo " MCP Endpoint (/mcp):      https://${GATEWAY_DOMAIN}/mcp"
+echo " Скачать SKILL.md:         https://${GATEWAY_DOMAIN}/skill"
+echo " Вебхук ЮKassa:            https://${GATEWAY_DOMAIN}/webhooks/yookassa?secret=${WEBHOOK_SECRET}"
+echo " ADMIN_API_KEY (для /ui):  ${ADMIN_API_KEY}"
 echo "====================================================="
+echo "Дальше в отдельном Nginx-контейнере:"
+echo "  1) Подключите конфиг deploy/nginx-yookassa-mcp.conf (заменив mcp.example.com на ${GATEWAY_DOMAIN})"
+echo "  2) Если Nginx в bridge-сети Docker: docker network connect <nginx_net> yookassa-mcp-gateway"
 echo "Логи:   docker compose logs -f gateway"
 echo "Статус: docker compose ps"

@@ -14,10 +14,12 @@ services:
       DEDUP_WINDOW_SECS: ${DEDUP_WINDOW_SECS:-30}
       RATE_LIMIT_RPM: ${RATE_LIMIT_RPM:-120}
       MONTY_MAX_PROCESSES: ${MONTY_MAX_PROCESSES:-2}
+    # Биндимся строго на 127.0.0.1, чтобы Python не торчал в интернет напрямую.
+    # Внешний трафик принимает ваш отдельный Nginx-контейнер на 80/443.
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-8000}:8000"
     volumes:
       - gateway_data:/data
-    expose:
-      - "8000"
     read_only: true
     tmpfs:
       - /tmp
@@ -32,25 +34,6 @@ services:
       timeout: 5s
       start_period: 15s
       retries: 4
-
-  caddy:
-    image: caddy:2-alpine
-    container_name: yookassa-mcp-caddy
-    restart: unless-stopped
-    depends_on:
-      gateway:
-        condition: service_healthy
-    ports:
-      - "80:80"
-      - "443:443"
-    environment:
-      GATEWAY_DOMAIN: ${GATEWAY_DOMAIN:-:80}
-    volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    security_opt:
-      - no-new-privileges:true
 
   mock_api:
     build:
@@ -72,5 +55,3 @@ services:
 
 volumes:
   gateway_data:
-  caddy_data:
-  caddy_config:

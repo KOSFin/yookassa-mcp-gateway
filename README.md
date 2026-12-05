@@ -62,16 +62,19 @@ make demo
 
 ---
 
-## Продакшен-деплой на VPS
+## Продакшен-деплой на VPS (за отдельным Nginx на 443)
 
-Проект готов к боевому развёртыванию за обратным прокси Caddy 2 (HTTPS) с персистентным хранилищем SQLite WAL (`/data/gateway.db`), защитой админки (`ADMIN_API_KEY`), проверкой IP/секрета вебхуков ЮKassa, rate limiting, защитой от дублей мутаций и подсказками в ошибках для LLM:
+В [docker-compose.yml](docker-compose.yml) запускается **только наш проект** (`gateway` + персистентный том `/data` со SQLite WAL `gateway.db`, кастомными действиями и правилами вебхуков; биндится на `127.0.0.1:8000`, наружу Python не торчит). Для вашего отдельного Docker-контейнера Nginx подготовлен готовый HTTPS-конфиг [deploy/nginx-yookassa-mcp.conf](deploy/nginx-yookassa-mcp.conf):
 
 ```bash
-# Интерактивная установка в 1 команду (генерирует .env, ключи и поднимает Docker-стек):
+# 1. Поднять наш проект в 1 команду (генерирует .env, ключи и собирает образ):
 ./deploy/deploy.sh
+
+# 2. Подключить контейнер шлюза к сети вашего Nginx-контейнера:
+docker network connect <имя_сети_nginx> yookassa-mcp-gateway
 ```
 
-Подробная схема продакшен-архитектуры, модель безопасности и переключение на песочницу/прод ЮKassa — в [docs/PRODUCTION_ARCHITECTURE.md](docs/PRODUCTION_ARCHITECTURE.md).
+Подробная схема продакшен-архитектуры, настройка Nginx на 443 и переключение на песочницу/прод ЮKassa — в [docs/PRODUCTION_ARCHITECTURE.md](docs/PRODUCTION_ARCHITECTURE.md).
 
 ---
 
@@ -271,11 +274,11 @@ yookassa/
     ├── ui/index.html    # Веб-дашборд (маппинг, dry-run, паки, роли, вебхуки, HITL)
     └── main.py          # FastMCP + HTTP API (/ui, /ready, /metrics, /packs, /roles, /webhooks)
 ├── deploy/
-│   ├── Caddyfile        # Обратный прокси Caddy 2 с авто-HTTPS и flush_interval -1
-│   └── deploy.sh        # Интерактивный скрипт деплоя на VPS в 1 команду
-├── Dockerfile           # Multi-stage продакшен-образ (non-root appuser + HEALTHCHECK)
-├── docker-compose.yml   # Продакшен-стек (gateway + caddy + опциональный профиль demo)
-├── .env.prod.example    # Шаблон окружения для VPS
+│   ├── nginx-yookassa-mcp.conf # Готовый HTTPS (443) конфиг для отдельного Nginx-контейнера
+│   └── deploy.sh               # Интерактивный скрипт деплоя проекта в 1 команду
+├── Dockerfile                  # Multi-stage продакшен-образ (non-root appuser + HEALTHCHECK)
+├── docker-compose.yml          # Только наш проект (gateway + том /data + профиль demo)
+├── .env.prod.example           # Шаблон окружения для VPS
 ├── skills/
 │   └── yookassa-mcp-gateway/
 │       └── SKILL.md     # Готовый скачиваемый Skill для ИИ-агентов продавца
