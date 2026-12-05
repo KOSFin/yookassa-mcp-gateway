@@ -18,7 +18,7 @@ description: Инструкция для ИИ-ассистентов по раб
 
 - MCP endpoint: `http://<gateway-host>:8000/mcp` (транспорт: `streamable-http`).
 - Если шлюз обновил OpenAPI на сервере, новые операции автоматически появятся в `search()` — перезапускать клиента не нужно.
-- Если к шлюзу подключён официальный MCP ЮKassa (`source: "upstream_mcp"`, тег `Official MCP`, например `yk_create_payment`, `yk_get_payments`, `yk_create_invoice`, `yk_get_refunds`), для живых операций песочницы используй именно их — у них верхнеуровневый формат аргументов (`amount: {"value": "10.00", "currency": "RUB"}`).
+- Если к шлюзу подключён официальный MCP ЮKassa (`source: "upstream_mcp"`, тег `Official MCP`, например `yk_create_payment`, `yk_get_payments`, `yk_create_invoice`, `yk_get_refunds`), для живых операций песочницы используй именно их — у них верхнеуровневый формат аргументов (`amount: {"value": "10.00", "currency": "RUB"}`). Если `yk_create_payment` возвращает `Receipt is missing` (на магазине включена онлайн-касса 54-ФЗ), используй `yk_create_invoice` (с корзиной `cart` и `expires_at` в ISO 8601 UTC).
 
 ---
 

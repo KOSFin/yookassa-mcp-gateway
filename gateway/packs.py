@@ -170,43 +170,56 @@ PACKS: tuple[ActionPack, ...] = (
     ActionPack(
         id="yookassa_sandbox_mcp",
         title="ЮKassa Песочница (Official MCP)",
-        description="Сценарии поверх официального MCP ЮKassa (yk_*): создание платежа с проверкой статуса за 1 вызов и сводка платежей/возвратов.",
+        description="Сценарии поверх официального MCP ЮKassa (yk_*): выставление счёта с корзиной и проверкой статуса за 1 вызов и сводка платежей/возвратов.",
         target="Official YooKassa MCP (https://mcp.yookassa.ru)",
         actions=(
             CustomAction(
-                name="yk_create_and_inspect_payment",
-                description="Создать платёж в песочнице ЮKassa через yk_create_payment и сразу прочитать его детали через yk_get_payment",
-                tags=("Payments", "Official MCP", "Custom"),
+                name="yk_create_and_inspect_invoice",
+                description="Выставить счёт на оплату в ЮKassa через yk_create_invoice и сразу прочитать его статус и ссылку через yk_get_invoice",
+                tags=("Invoices", "Official MCP", "Custom"),
                 input_schema={
                     "type": "object",
                     "properties": {
                         "amount_value": {"type": "string", "description": "Сумма, например '10.00'"},
                         "currency": {"type": "string", "default": "RUB", "description": "Код валюты"},
-                        "description": {"type": "string", "description": "Описание платежа"},
+                        "item_name": {"type": "string", "description": "Название товара/услуги в корзине"},
+                        "description": {"type": "string", "description": "Описание счёта"},
+                        "expires_at": {"type": "string", "description": "ISO 8601 UTC дата истечения, например '2026-12-10T12:00:00Z'"},
                     },
-                    "required": ["amount_value", "description"],
+                    "required": ["amount_value", "item_name", "expires_at"],
                     "additionalProperties": False,
                 },
                 plan={
                     "steps": [
                         {
                             "id": "created",
-                            "tool": "yk_create_payment",
+                            "tool": "yk_create_invoice",
                             "arguments": {
                                 "amount": {
                                     "value": {"$input": "amount_value"},
                                     "currency": {"$input": "currency", "default": "RUB"},
                                 },
-                                "description": {"$input": "description"},
+                                "cart": [
+                                    {
+                                        "description": {"$input": "item_name"},
+                                        "price": {
+                                            "value": {"$input": "amount_value"},
+                                            "currency": {"$input": "currency", "default": "RUB"},
+                                        },
+                                        "quantity": 1,
+                                    }
+                                ],
+                                "description": {"$input": "description", "default": "Счёт через MCP-шлюз"},
+                                "expires_at": {"$input": "expires_at"},
                             },
                         },
                         {
-                            "id": "payment",
-                            "tool": "yk_get_payment",
+                            "id": "invoice",
+                            "tool": "yk_get_invoice",
                             "arguments": {"id": {"$ref": "created.id"}},
                         },
                     ],
-                    "return": ["created", "payment"],
+                    "return": ["created", "invoice"],
                 },
             ),
             CustomAction(

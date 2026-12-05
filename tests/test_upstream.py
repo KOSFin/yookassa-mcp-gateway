@@ -130,8 +130,12 @@ def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
             return item
 
         @mcp.tool
-        async def get_payment(id: str) -> dict[str, object]:
-            return next((p for p in created_payments if p["id"] == id), {"id": id, "status": "pending"})
+        async def create_invoice(amount: dict[str, str], cart: list[dict[str, object]], expires_at: str, description: str = "") -> dict[str, object]:
+            return {"id": "in-1", "amount": amount, "cart": cart, "expires_at": expires_at, "description": description, "status": "pending"}
+
+        @mcp.tool
+        async def get_invoice(id: str) -> dict[str, object]:
+            return {"id": id, "status": "pending"}
 
         @mcp.tool
         async def get_payments() -> dict[str, object]:
@@ -159,7 +163,7 @@ def test_official_mcp_dry_run_hitl_analyst_scope_and_sandbox_pack():
             async with serve(create_gateway(config=cfg)) as gw_url, httpx.AsyncClient() as http, Client(gw_url + "/mcp") as client:
                 # 1. yookassa_sandbox_mcp pack becomes compatible and installs cleanly
                 pack_res = (await http.post(gw_url + "/packs/yookassa_sandbox_mcp/install")).raise_for_status().json()
-                assert set(pack_res["installed"]) == {"yk_create_and_inspect_payment", "yk_sandbox_overview"}
+                assert set(pack_res["installed"]) == {"yk_create_and_inspect_invoice", "yk_sandbox_overview"}
 
                 # 2. yk_sandbox_overview runs yk_get_payments + yk_get_refunds without HITL block
                 overview = await call(
