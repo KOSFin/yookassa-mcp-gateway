@@ -1,69 +1,96 @@
 ---
 name: yookassa-mcp-gateway
-description: Инструкция для ИИ-ассистентов по работе с программируемым MCP-шлюзом ЮKassa: поиск REST-операций и пользовательских действий (`search`), запуск цепочек и пакетных планов (`execute`), а также создание переиспользуемых бизнес-сценариев для всех агентов магазина (`save_action`).
+description: Инструкция для ИИ-ассистентов по работе с YooGate MCP (программируемым MCP-шлюзом поверх официального MCP ЮKassa /hackathon и REST API v3): поиск инструментов (`search`), запуск цепочек и репетиция `dry_run` (`execute`), создание переиспользуемых бизнес-сценариев (`save_action`), соблюдение ролей RBAC и контура HITL.
 ---
 
-# Навык работы с MCP-шлюзом ЮKassa
+# Навык работы с YooGate MCP (ЮKassa)
 
-Ты подключён к программируемому MCP-шлюзу поверх REST API (например, ЮKassa или платёжного стенда магазина).
-Вместо десятков отдельных инструментов шлюз отдаёт тебе **3 метаинструмента**:
+Ты подключён к **YooGate MCP** — программируемому MCP-шлюзу поверх **официального MCP ЮKassa (`https://mcp.yookassa.ru/hackathon`)** и **REST API v3 ЮKassa (`specs/yookassa.yaml`)**.
 
-1. `search(...)` — найти нужные REST-операции и сохранённые кастомные действия.
-2. `execute(plan)` — выполнить одно действие, цепочку действий или пакетный план за 1 запрос.
-3. `save_action(...)` — сохранить новый многоразовый бизнес-сценарий на сервере, чтобы любой другой ИИ-агент этого продавца тоже мог его найти и вызвать.
+Вместо 45 отдельных схем шлюз отдаёт тебе всего **3 метаинструмента**:
+
+1. **`search(...)`** — найти нужные инструменты официального MCP ЮKassa, операции OpenAPI REST API v3 и сохранённые кастомные действия мерчанта.
+2. **`execute(plan, dry_run=false, approval_id=null)`** — выполнить одиночный вызов, цепочку (`$ref`, `$template`), цикл (`for_each`) или условный сценарий (`when`) за **1 запрос**, с поддержкой безопасной репетиции `dry_run`.
+3. **`save_action(...)`** — сохранить новый переиспользуемый бизнес-сценарий на сервере, чтобы любой другой ИИ-агент этого мерчанта сразу мог его найти и вызвать.
 
 ---
 
-## 1. Подключение (Streamable HTTP)
+## 1. Подключение и приоритет источников
 
-- MCP endpoint: `http://<gateway-host>:8000/mcp` (транспорт: `streamable-http`).
-- Если шлюз обновил OpenAPI на сервере, новые операции автоматически появятся в `search()` — перезапускать клиента не нужно.
-- Если к шлюзу подключён официальный MCP ЮKassa (`source: "upstream_mcp"`, тег `Official MCP`, например `yk_create_payment`, `yk_get_payments`, `yk_create_invoice`, `yk_get_refunds`), для живых операций песочницы используй именно их — у них верхнеуровневый формат аргументов (`amount: {"value": "10.00", "currency": "RUB"}`). Если `yk_create_payment` возвращает `Receipt is missing` (на магазине включена онлайн-касса 54-ФЗ), используй `yk_create_invoice` (с корзиной `cart` и `expires_at` в ISO 8601 UTC).
+- **Публичный стенд хакатона:** `https://yookassa.ruka.me/mcp` (локально: `http://127.0.0.1:8000/mcp`), транспорт: `streamable-http`, заголовок `Authorization: Bearer <YOUR_MCP_TOKEN>`.
+- **Официальный upstream MCP ЮKassa:** `https://mcp.yookassa.ru/hackathon` (`source: "upstream_mcp"`, тег `Official MCP`).
+- **Обновление каталога на лету:** если шлюз обновил OpenAPI или подключил новый Overlay-эндпоинт, новые операции сразу появятся в `search()` без перезапуска клиента.
+
+### Обязательное правило приоритета: Official MCP > REST API v3
+
+В каталоге YooGate присутствуют одновременно **9 инструментов официального MCP ЮKassa** и **36 операций OpenAPI REST API v3**.
+
+1. **Всегда используй инструменты Official MCP (`source: "upstream_mcp"`, тег `Official MCP`)** для всех операций, которые они покрывают — **не вызывай дублирующие REST-методы** (`post_payments`, `get_payments`, `post_invoices`, `post_refunds`, `get_refunds`, `get_receipts`), если доступен соответствующий инструмент Official MCP.
+2. **Используй операции REST API v3 (`source: "openapi"`)** только для **27 дополнительных методов**, которых нет в Official MCP: двухстадийное подтверждение/отмена (`post_payments_payment_id_capture`, `post_payments_payment_id_cancel`), выплаты (`payouts`, `payouts/search`), сделки (`deals`), вебхуки (`/webhooks`), настройки магазина (`/me`), самозанятые (`self_employed`), персональные данные (`personal_data`).
+3. **Имена инструментов всегда проверяй через `search(...)`** — если на шлюзе задан `UPSTREAM_MCP_PREFIX` (например, `yk_` или `mcp_`), используй точное имя из выдачи `search`.
+
+### 9 инструментов официального MCP ЮKassa (`/hackathon`)
+
+| Инструмент | Назначение и ключевые возможности |
+| --- | --- |
+| `create_payment` | Создание платежа с подтверждением (`redirect`), **фискальным чеком 54-ФЗ (`receipt`)**, двухстадийной оплатой (`capture: false`), **сохранением способа оплаты (`save_payment_method: true`)** и **автоплатежом по `payment_method_id`** |
+| `get_payment` | Детали и актуальный статус платежа по `payment_id` (включая `payment_method.id` для автоплатежей) |
+| `get_payments_list` | Список платежей с фильтрами по `status`, датам (`created_at_*`, `captured_at_*`), `payment_method`, `limit`, `cursor` |
+| `create_invoice` | Выставление счёта на оплату с корзиной `cart`, параметрами платежа (`payment_data`, включая чек 54-ФЗ) и `expires_at` (ISO 8601 UTC) |
+| `get_invoice` | Статус, ссылка на оплату и связанный `payment_id` по `invoice_id` |
+| `create_refund` | Полный или частичный возврат средств по `payment_id` с поддержкой **чека возврата 54-ФЗ (`receipt`)** |
+| `get_refund` | Статус и детали возврата по `refund_id` |
+| `get_refunds_list` | Список возвратов с фильтрами по `payment_id`, `status`, датам, `limit`, `cursor` |
+| `get_receipts` | Список фискальных чеков 54-ФЗ с фильтрами по `payment_id`, `refund_id`, `status`, датам, `limit`, `cursor` |
+
+> **Подсказка по 54-ФЗ:** если магазин работает с онлайн-кассой (54-ФЗ), передавай объект `receipt` (`customer.email` или `customer.phone` + `items` с `description`, `amount`, `vat_code`, `quantity`) прямо в `create_payment`, `create_invoice` (`payment_data.receipt`) или `create_refund`.
 
 ---
 
 ## 2. Поиск операций (`search`)
 
-Всегда начинай задачу с проверки актуальных имён и схем через `search`. **Никогда не придумывай имена инструментов из головы.**
+Всегда начинай задачу с проверки актуальных имён и схем через `search`. **Никогда не выдумывай имена инструментов и полей из головы.**
 
-### Режим 1: Быстрый серверный поиск / regex (используй по умолчанию)
+### Режим 1: Быстрый серверный фильтр / regex (используй по умолчанию)
 
-- Показать весь каталог (компактный список без тяжёлых схем):
+- Показать приоритетные инструменты официального MCP ЮKassa:
   ```json
-  {}
+  {"tag": "Official MCP"}
   ```
 - Поиск по regex по имени, пути, тегу и описанию:
   ```json
-  {"query": "payment|receipt"}
+  {"query": "payment|receipt|refund|invoice"}
   ```
-- Фильтр по тегу (например, `Payments`, `Receipts`, `Refunds`, `Custom`) и HTTP-методу:
+- Поиск кастомных сценариев мерчанта:
   ```json
-  {"tag": "Payments", "method": "GET"}
+  {"tag": "Custom"}
   ```
-- Получить полные `input_schema` и `response_schema` для выбранных 1–3 операций:
+- Получить `input_schema` для выбранных 1–3 инструментов:
   ```json
-  {"names": ["get_payment", "get_receipt"], "include_schemas": true}
+  {"names": ["create_payment", "get_receipts"], "include_schemas": true}
+  ```
+- Для тяжёлых OpenAPI-схем (например, `post_payments` > 16 КиБ) добавляй `"compact": true`:
+  ```json
+  {"names": ["post_payments_payment_id_capture"], "include_schemas": true, "compact": true}
   ```
 
 ### Режим 2: Code Mode (`code` — Python в песочнице Monty)
 
-Если `include_schemas=true` превышает лимит **16 КиБ** (например, у `post_payments` в полной спецификации ЮKassa очень большая схема способов оплаты) или нужна нестандартная выборка, передай Python-выражение над списком словарей `tools`:
-
-У каждого элемента `t` в `tools` есть ключи: `name`, `method`, `path`, `tags`, `description`, `required_args`, `source`, `input_schema`, `response_schema`.
+Если нужно вырезать отдельные поля из очень крупной схемы или сделать нестандартную фильтрацию по списку `tools` (`name`, `method`, `path`, `tags`, `description`, `required_args`, `source`, `input_schema`, `response_schema`):
 
 ```json
 {
-  "code": "[{'name': t['name'], 'required_args': t['required_args'], 'props': list(t['input_schema']['properties'].keys())} for t in tools if t['name'] == 'post_payments']"
+  "code": "[{'name': t['name'], 'source': t['source'], 'req': t['required_args']} for t in tools if t['source'] == 'upstream_mcp']"
 }
 ```
 
-> Не передавай `code` и фильтры (`query`/`names`/`tag`/`method`/`include_schemas`) одновременно — режимы взаимоисключающие.
+> Не передавай `code` одновременно с фильтрами (`query`/`names`/`tag`/`method`/`include_schemas`) — режимы взаимоисключающие.
 
 ---
 
-## 3. Выполнение одиночных операций и паков (`execute`)
+## 3. Выполнение планов и репетиция (`execute`)
 
-`execute` принимает JSON-объект `plan` и опциональные параметры `dry_run` / `approval_id`:
+`execute` принимает JSON-объект `plan` и опциональные `dry_run` / `approval_id`:
 
 ```json
 {
@@ -76,46 +103,21 @@ description: Инструкция для ИИ-ассистентов по раб
 }
 ```
 
-### Репетиция перед изменением данных (`dry_run: true`)
+### Обязательная репетиция перед рискованными действиями (`dry_run: true`)
 
-Перед массовыми возвратами, отменами, выплатами или сложными пакетными цепочками **сначала вызови `execute(..., dry_run=true)`**:
-- `GET`-шаги выполняются по-настоящему (чтобы развернуть `for_each` и проверить условия `when`), а любые изменяющие шаги (`POST`/`PUT`/`PATCH`/`DELETE`) **не отправляются в API**.
-- Шлюз возвращает полную сводку последствий `summary` (`read_calls_executed`, `mutations_planned`, `affected_tools`, `affected_ids`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`), список `planned_mutations` (с графом зависимостей `depends_on`) и пошаговую трассировку `step_trace`.
-- Покажи эту сводку продавцу и запускай боевой `execute` (`dry_run=false`) только после проверки.
+Перед возвратами (`create_refund`), отменами (`cancel`), выплатами (`payouts`) или массовыми цепочками **сначала вызови `execute(..., dry_run=true)`**:
+- `GET`-шаги выполняются по-настоящему (чтобы развернуть `for_each` и проверить `when`), а любые изменяющие шаги (`POST`/`PUT`/`PATCH`/`DELETE`) **не отправляются в ЮKassa**.
+- Шлюз возвращает сводку последствий `summary` (`read_calls_executed`, `mutations_planned`, `affected_tools`, `affected_ids`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`), список `planned_mutations` и `step_trace`.
+- Покажи сводку пользователю и запускай боевой `execute` (`dry_run: false`) только после проверки.
 
-### Полезные правила
+### Правила составления планов
 
-- Если в `input_schema` операции есть свойство `body`, передавай тело запроса внутри `arguments.body`.
-- Заголовок `Idempotence-Key` шлюз подставляет **автоматически** (UUID v4), если ты не передал его явно.
-- `return` должен перечислять только те `id` шагов, которые нужны для ответа пользователю — промежуточные ответы остаются на сервере и не тратят токены.
+- У инструментов **Official MCP** аргументы передаются на верхнем уровне (например, `{"amount": {"value": "1490.00", "currency": "RUB"}, "receipt": {...}}`).
+- У операций **OpenAPI REST v3** тело запроса передаётся внутри `arguments.body` (если в `input_schema` есть свойство `body`).
+- Заголовок `Idempotence-Key` для REST-операций шлюз подставляет **автоматически** (UUID v4).
+- В `return` указывай только нужные для итогового ответа `id` шагов — промежуточные данные останутся на сервере и не потратят контекст.
 
-### Пример А: цепочка из нескольких шагов (`$ref` + `$template`)
-
-```json
-{
-  "plan": {
-    "steps": [
-      {
-        "id": "p",
-        "tool": "get_payment",
-        "arguments": {"payment_id": "demo-1"}
-      },
-      {
-        "id": "r",
-        "tool": "get_receipt",
-        "arguments": {"receipt_id": {"$ref": "p.receipt_id"}}
-      }
-    ],
-    "return": ["p", "r"]
-  }
-}
-```
-
-Для форматирования строк по полям предыдущих шагов используй `{"$template": "Возврат по чеку {r.id} на {r.amount} коп."}`.
-
-### Пример Б: пакетная обработка списка (`for_each` + `$item`)
-
-> **Важно:** `for_each` — это поле на шаге реального инструмента (а НЕ имя `tool`).
+### Пример А: Сверка последних платежей и их чеков 54-ФЗ (Official MCP)
 
 ```json
 {
@@ -123,26 +125,64 @@ description: Инструкция для ИИ-ассистентов по раб
     "steps": [
       {
         "id": "payments",
-        "tool": "list_payments",
-        "arguments": {"status": "succeeded"}
+        "tool": "get_payments_list",
+        "arguments": {"status": "succeeded", "limit": 5}
       },
       {
         "id": "receipts",
-        "tool": "get_receipt",
-        "for_each": {"$ref": "payments"},
-        "arguments": {"receipt_id": {"$item": "receipt_id"}}
+        "tool": "get_receipts",
+        "arguments": {"status": "succeeded", "limit": 10}
       }
     ],
-    "return": ["receipts"]
+    "return": ["payments", "receipts"]
   }
 }
 ```
 
-Если `for_each` итерируется по массиву примитивных строк/чисел (а не объектов), используй `{"$item": ""}`.
+### Пример Б: Платёж с чеком 54-ФЗ и сохранением карты для автоплатежа (Official MCP)
 
-### Пример В: условное выполнение (`when`) и продолжение при ошибке (`on_error`)
+```json
+{
+  "plan": {
+    "steps": [
+      {
+        "id": "pay",
+        "tool": "create_payment",
+        "arguments": {
+          "amount": {"value": "1490.00", "currency": "RUB"},
+          "capture": true,
+          "save_payment_method": true,
+          "confirmation": {
+            "type": "redirect",
+            "return_url": "https://yookassa.ruka.me/ui"
+          },
+          "description": "Подписка YooGate Pro (1 мес.)",
+          "receipt": {
+            "customer": {"email": "buyer@example.com"},
+            "items": [
+              {
+                "description": "Подписка YooGate Pro",
+                "amount": {"value": "1490.00", "currency": "RUB"},
+                "vat_code": 1,
+                "quantity": "1.00",
+                "payment_mode": "full_payment",
+                "payment_subject": "service"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "return": ["pay"]
+  }
+}
+```
 
-Операторы `when`: `eq`, `neq`, `in`, `exists` (ровно один в объекте).
+> Для последующего **автоплатежа** после успешной оплаты передай в `create_payment` сохранённый `payment_method_id` из `get_payment` (без `confirmation`).
+
+### Пример В: Пакетная обработка (`for_each` + `$item`) и условный шаг (`when`)
+
+> **`for_each` — это поле шага, а НЕ имя `tool`.** Операторы `when`: `eq`, `neq`, `in`, `exists`.
 
 ```json
 {
@@ -151,80 +191,66 @@ description: Инструкция для ИИ-ассистентов по раб
       {
         "id": "p",
         "tool": "get_payment",
-        "arguments": {"payment_id": "demo-3"}
+        "arguments": {"payment_id": "2d9a8c10-000f-5000-a000-1234567890ab"}
       },
       {
         "id": "capture",
-        "tool": "capture_payment",
-        "when": {"ref": "p.status", "eq": "pending"},
-        "arguments": {"payment_id": {"$ref": "p.id"}}
+        "tool": "post_payments_payment_id_capture",
+        "when": {"ref": "p.status", "eq": "waiting_for_capture"},
+        "arguments": {
+          "payment_id": {"$ref": "p.id"},
+          "body": {"amount": {"$ref": "p.amount"}}
+        }
       }
     ],
-    "return": ["capture"],
+    "return": ["p", "capture"],
     "on_error": "stop"
   }
 }
 ```
 
-Для некритичных шагов или внутри `for_each` можно задать `"on_error": "continue"` — тогда сбойный элемент вернёт `{"error": "..."}` вместо остановки всего пакета.
-
 ---
 
-## 4. Кастомные действия продавца (`save_action`)
+## 4. Кастомные действия мерчанта (`save_action`)
 
-Если продавец просит создать переиспользуемый сценарий (например, *«сохрани сценарий выдачи чека по ID платежа»* или *«сделай быстрый возврат с комментарием»*), вызови `save_action`:
-
-- `name` — латинский идентификатор (`^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$`), не должен совпадать с существующим OpenAPI-инструментом.
-- `description` — понятное описание (по нему другие агенты найдут действие через `search(query=...)`).
-- `tags` — теги (шлюз автоматически добавит `"Custom"`).
+Чтобы сохранить переиспользуемый сценарий для всех агентов магазина, вызови `save_action`:
+- `name` — латинский идентификатор (`^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$`), не совпадающий с существующими инструментами.
+- `description` — понятное описание для поиска через `search`.
 - `input_schema` — JSON Schema входных параметров (`{"type": "object", "properties": {...}, "required": [...]}`).
-- `plan` — план шагов, где входные параметры подставляются через `{"$input": "param"}` (или `{"$template": "{@input.param}"}`).
-
-### Пример вызова `save_action`
+- `plan` — план с подстановкой `{"$input": "param"}` или `{"$template": "{@input.param}"}`.
 
 ```json
 {
-  "name": "get_payment_with_receipt",
-  "description": "Получить платёж и его фискальный чек по payment_id",
-  "tags": ["Payments", "Receipts"],
+  "name": "payment_full_audit",
+  "description": "Получить платёж, его чеки 54-ФЗ и возвраты по payment_id через Official MCP за один вызов",
+  "tags": ["Payments", "Receipts", "Refunds"],
   "input_schema": {
     "type": "object",
     "properties": {
-      "payment_id": {"type": "string", "description": "ID платежа"}
+      "payment_id": {"type": "string", "description": "ID платежа ЮKassa"}
     },
     "required": ["payment_id"],
     "additionalProperties": false
   },
   "plan": {
     "steps": [
-      {
-        "id": "p",
-        "tool": "get_payment",
-        "arguments": {"payment_id": {"$input": "payment_id"}}
-      },
-      {
-        "id": "r",
-        "tool": "get_receipt",
-        "arguments": {"receipt_id": {"$ref": "p.receipt_id"}}
-      }
+      {"id": "payment", "tool": "get_payment", "arguments": {"payment_id": {"$input": "payment_id"}}},
+      {"id": "receipts", "tool": "get_receipts", "arguments": {"payment_id": {"$input": "payment_id"}}},
+      {"id": "refunds", "tool": "get_refunds_list", "arguments": {"payment_id": {"$input": "payment_id"}}}
     ],
-    "return": ["p", "r"]
+    "return": ["payment", "receipts", "refunds"]
   }
 }
 ```
 
-После сохранения:
-- действие сохраняется на диске сервера (переживает перезапуски и обновления OpenAPI);
-- **любой другой агент**, подключённый к этому шлюзу, сразу увидит `get_payment_with_receipt` через `search(query="...")` или `search(tag="Custom")` (`source: "custom"`) и сможет вызвать его через `execute`.
-
 ---
 
-## 5. Роли доступа (Multi-Agent Scopes) и безопасность (HITL)
+## 5. Роли доступа (RBAC) и контур HITL
 
-- У каждого подключённого агента может быть своя роль и Bearer-токен (`Authorization: Bearer yk_mcp_...`):
-  - `analyst` — только безопасное чтение (`GET`);
-  - `support` — чтение, создание платежей/чеков, возвраты/подтверждения (под контролем HITL), без выплат и вебхуков;
-  - `admin` — полный доступ к API и созданию/перезаписи кастомных действий (`save_action`).
-- Инструменты, запрещённые для текущей роли, не показываются в `search(...)` и отклоняются в `execute(...)`.
-- Перед возвратами средств (`refund`), отменой платежа (`cancel`) или массовыми выплатами в реальной боевой интеграции используй `dry_run: true` для оценки последствий и явно подтверждай сумму и получателя у пользователя (или через HITL-подтверждение `approval_id`).
-- Не пытайся угадывать адреса API или секреты — шлюз сам подставляет `REST_BASE_URL` и авторизацию.
+- У каждого подключённого агента есть роль и Bearer-токен (на сервере хранится только SHA-256 хэш):
+  - **`analyst`** — только чтение (`GET` и read-only инструменты Official MCP).
+  - **`support`** — чтение, создание платежей/счетов/чеков и возвраты в рамках лимита суммы (под контролем HITL); выплаты, вебхуки и настройки заблокированы.
+  - **`admin`** — полный доступ к каталогу и созданию кастомных действий (`save_action`).
+- Если операция запрещена ролью или превышает лимит суммы `max_amount_minor` (проверяется в runtime), не повторяй запрещённый вызов в цикле — честно сообщи пользователю об ограничении.
+- Если `execute` вернул `{"status": "approval_required", "approval_id": "..."}`, **передай `approval_id` пользователю**, чтобы он подтвердил операцию в веб-дашборде `/ui` (раздел «Безопасность и аудит»), после чего при необходимости вызови `execute` с тем же планом и полученным `approval_id`.
+- Никогда не запрашивай и не угадывай `shopId` или секретные ключи ЮKassa — шлюз инжектирует их на сервере сам.

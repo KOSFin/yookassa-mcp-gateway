@@ -1,33 +1,42 @@
-# Архитектура MCP-шлюза
+# Архитектура YooGate MCP
 
-Документ описывает внутреннее устройство всех модулей проекта, жизненный цикл обновления OpenAPI и механизмы безопасности.
+Документ описывает внутреннее устройство модулей **YooGate MCP**, жизненный цикл синхронизации официального MCP ЮKassa и OpenAPI REST API v3, модель мультиаккаунтности и контур безопасности.
 
 ---
 
-## 1. Как всё устроено
+## 1. Общая схема взаимодействия
+
+![Архитектура YooGate MCP](assets/architecture.svg)
+
+YooGate MCP работает как единая точка входа по протоколу **MCP Streamable HTTP (`/mcp`)** и объединяет три слоя инструментов в одном каталоге:
+
+1. **Официальный MCP ЮKassa (`source="upstream_mcp"`, тег `Official MCP`)** — подключается к `https://mcp.yookassa.ru/hackathon` (9 инструментов: `create_payment`, `get_payment`, `get_payments_list`, `create_invoice`, `get_invoice`, `create_refund`, `get_refund`, `get_refunds_list`, `get_receipts`). Имеет **приоритет** над дублирующимися операциями REST API v3.
+2. **REST API v3 ЮKassa (`source="openapi"`)** — компилируется на лету из внешней спецификации [`specs/yookassa.yaml`](../specs/yookassa.yaml) (36 операций, включая 27 дополнительных методов: двухстадийный `capture`/`cancel`, выплаты, сделки, вебхуки, настройки магазина и др.) + опциональный Dynamic OpenAPI Overlay (`_openapi_overlay.json`).
+3. **Кастомные действия мерчанта (`source="custom"`)** — составные многошаговые сценарии, созданные агентами через `save_action(...)` или установленные из бизнес-паков (`gateway/packs.py`), изолированные по аккаунтам (`gateway/accounts.py`).
+
+В `tools/list` языковая модель всегда видит только **3 метаинструмента** (`search`, `execute`, `save_action` — **1 415 токенов** вместо **93 895 токенов** для 45 инструментов).
+
+---
+
+## 2. Устройство модулей
 
 ### Компилятор OpenAPI — [gateway/compiler.py](../gateway/compiler.py)
-Отвечает за загрузку OpenAPI 3.0/3.1 (YAML или JSON) по HTTP(S) или с диска и динамическую сборку каталога `Tool` в памяти без генерации промежуточных Python-файлов.
+Отвечает за загрузку внешней OpenAPI 3.0/3.1 спецификации (YAML или JSON) по HTTP(S) или с диска и динамическую сборку объектов `Tool` в памяти без генерации промежуточного кода.
 
-- `fetch_openapi(source, http, etag, last_modified)` возвращает `LoadedSpec` с SHA-256 хэшем байтов спецификации и HTTP-заголовками кэширования (`ETag`, `Last-Modified`). Если сервер отвечает `304 Not Modified`, повторная компиляция не запускается.
-- `compile_openapi(document)` обходит `paths` и собирает для каждой операции:
-  - имя (`operationId` или fallback вида `get_payments_payment_id`);
-  - `summary`, `description`, `tags`, HTTP-метод и шаблон пути;
-  - объединённую JSON Schema входных аргументов (`path`, `query`, `header` и `body` для `application/json`) с разрешением локальных `$ref`;
-  - JSON Schema первого успешного ответа (`2xx` / `2XX`, `application/json`).
-- **Особенности совместимости со спецификацией ЮKassa ([specs/yookassa.yaml](../specs/yookassa.yaml))**:
-  - У всех 36 операций в спецификации отсутствует `operationId` — компилятор строит предсказуемые имена из метода и пути (`post_payments`, `get_payouts_search` и т.д.).
-  - 14 операций требуют заголовок `Idempotence-Key`. Компилятор отмечает этот параметр флагом `auto_idempotence=True` и не делает его обязательным в `input_schema`: если клиент не передал ключ, шлюз автоматически подставляет `uuid4()`.
-  - Операция `GET /payouts/search` использует query-параметр `metadata` со стилем `style: deepObject, explode: true`. Компилятор и реестр поддерживают его сериализацию в вид `metadata[key]=value`.
-  - В 4 схемах спецификации ЮKassa (`ReceiptItemSupplier.properties.phone`, `FirstName`, `LastName`, `MiddleName`) присутствуют PCRE/ECMA-регулярные выражения, которые не принимаются Python `re.compile()` и вызывали `SchemaError` в `Draft202012Validator`. При компиляции такие невалидные для Python `pattern` переносятся в `x-original-pattern`, благодаря чему собираются **все 36 из 36 операций**.
-  - Конструкция OpenAPI 3.0 `nullable: true` преобразуется в JSON Schema Draft 2020-12 (`type: [..., "null"]` или добавление `{"type": "null"}` в `oneOf`/`anyOf`).
+- `fetch_openapi(source, http, etag, last_modified)` возвращает `LoadedSpec` с SHA-256 хэшем байтов спецификации и заголовками HTTP-кэширования (`ETag`, `Last-Modified`). При ответе `304 Not Modified` перекомпиляция не выполняется.
+- `compile_openapi(document)` для каждой операции извлекает имя (`operationId` или предсказуемый fallback вида `post_payments`, `get_payouts_search`), `summary`, `description`, `tags`, HTTP-метод, путь, объединённую JSON Schema входных параметров (`path`, `query`, `header`, `body`) с раскрытием локальных `$ref` в `$defs` и схему первого успешного ответа `2xx`.
+- **Совместимость со спецификацией ЮKassa ([specs/yookassa.yaml](../specs/yookassa.yaml))**:
+  - 14 операций требуют заголовок `Idempotence-Key` — компилятор помечает их флагом `auto_idempotence=True`, позволяя шлюзу автоматически подставлять `uuid4()` при отсутствии ключа.
+  - `GET /payouts/search` использует `metadata` со стилем `style: deepObject, explode: true` (`metadata[key]=value`).
+  - Несовместимые с Python `re.compile()` регулярные выражения в 4 полях (`ReceiptItemSupplier.phone`, `FirstName`, `LastName`, `MiddleName`) безопасно переносятся в `x-original-pattern`, обеспечивая компиляцию **36 из 36 операций** без единого пропуска.
+  - Конструкция OpenAPI 3.0 `nullable: true` преобразуется в JSON Schema Draft 2020-12.
 
-### Менеджер каталога и автоматический watcher — [gateway/watcher.py](../gateway/watcher.py)
-`CatalogManager` координирует первичную загрузку, ручной `POST /reload` и периодический фоновый опрос OpenAPI:
+### Менеджер каталога, Overlay и Watcher — [gateway/watcher.py](../gateway/watcher.py)
+`CatalogManager` управляет первичной загрузкой, ручным `POST /reload`, фоновым опросом OpenAPI, синхронизацией `UpstreamMCPBridge` и динамическим оверлеем (`_openapi_overlay.json` через `/openapi/custom`):
 
 ```mermaid
 sequenceDiagram
-    participant API as "REST API / OpenAPI файл"
+    participant API as "OpenAPI URL / specs/yookassa.yaml"
     participant W as "CatalogManager.watch_loop"
     participant C as "OpenAPI Compiler"
     participant R as "ToolRegistry"
@@ -36,12 +45,12 @@ sequenceDiagram
         W->>API: GET (If-None-Match / read_bytes)
         alt 304 Not Modified или SHA-256 совпал
             API-->>W: Без изменений
-        else Спецификация обновилась
+        else Спецификация или Overlay обновились
             API-->>W: Новые байты OpenAPI
             W->>C: compile_openapi() в thread pool
-            alt Ошибка парсинга/схемы
+            alt Ошибка парсинга или схемы
                 C-->>W: Исключение (запись в last_error)
-                Note over R: Прежний рабочий каталог сохраняется!
+                Note over R: Предыдущий рабочий каталог сохраняется!
             else Успех
                 W->>R: replace(tools) атомарно под Lock
             end
@@ -49,123 +58,96 @@ sequenceDiagram
     end
 ```
 
-### Реестр, официальный MCP ЮKassa и кастомные действия — [gateway/registry.py](../gateway/registry.py), [gateway/upstream.py](../gateway/upstream.py), [gateway/actions.py](../gateway/actions.py)
-`ToolRegistry` объединяет три слоя инструментов в одном общем пуле:
-1. **Официальный MCP ЮKassa (`source="upstream_mcp"`, тег `Official MCP`)** — подключается через `UpstreamMCPBridge` (`StreamableHttpTransport` + `Authorization: Bearer <token>`). При совпадении имени с OpenAPI автоматически добавляется префикс `mcp_`.
-2. **OpenAPI-операции (`source="openapi"`)** — обновляются атомарно через `replace(tools)` при ручном `POST /reload` или фоновом поллинге OpenAPI.
-3. **Кастомные действия продавца (`source="custom"`, `method="ACTION"`, `path="custom://<name>"`)** — создаются любым подключённым агентом через `save_action(...)`, сохраняются `ActionStore` атомарно в `CUSTOM_ACTIONS_DIR/<name>.json` и **не затираются** при обновлении OpenAPI.
+### Реестр, мост Official MCP, кастомные действия и аккаунты — [gateway/registry.py](../gateway/registry.py), [gateway/upstream.py](../gateway/upstream.py), [gateway/actions.py](../gateway/actions.py), [gateway/accounts.py](../gateway/accounts.py)
+- **`UpstreamMCPBridge` (`upstream.py`)**: подключается к `https://mcp.yookassa.ru/hackathon` по Streamable HTTP с заголовком `Authorization: Bearer <UPSTREAM_MCP_TOKEN>`. Инструменты получают `source="upstream_mcp"` и тег `Official MCP`. При коллизии имён с OpenAPI применяется настраиваемый префикс (или приоритетное разрешение).
+- **`ToolRegistry` (`registry.py`)**: объединяет `upstream_mcp`, `openapi` и `custom`. Метод `snapshot()` снимает согласованный срез каталога на время выполнения плана, а `for_account(account_id)` изолирует кастомные действия конкретного мерчанта. Включает безопасные ретраи для `GET`, автогенерацию `Idempotence-Key`, усечение сверхкрупных ответов (`MAX_RESPONSE_BYTES`) и **`DuplicateGuard`** (блокировка идентичных мутаций в пределах `DEDUP_WINDOW_SECS`).
+- **`ActionStore` (`actions.py`)**: сохраняет кастомные действия в `CUSTOM_ACTIONS_DIR` (переживают перезапуск и обновление OpenAPI), валидирует JSON Schema, `$input`-параметры и отсутствие циклических зависимостей (DFS, `MAX_ACTION_DEPTH = 4`).
+- **`AccountRegistry` (`accounts.py`)**: обеспечивает мультиаккаунтность (вход по нику для стенда и разделение по мерчантам в SQLite) — у каждого аккаунта свои кастомные действия, выпущенные агенты и счётчики экономии токенов.
 
-- `register_action(action)` проверяет валидность JSON Schema (`type: "object"`), валидирует план с контекстом допустимых `$input`-ключей, запрещает перезапись OpenAPI и upstream MCP операций, а также обнаруживает прямые и косвенные циклы зависимостей через DFS.
-- `snapshot()` создаёт неглубокую копию всех словарей на время выполнения плана, поэтому параллельный reload или сохранение нового действия не ломает уже запущенную цепочку шагов.
-- `call(name, arguments)` при вызове `custom`-действия проверяет входные аргументы по `input_schema` и рекурсивно запускает его `plan` в `execute_plan(...)` с общим лимитом вызовов `MAX_TOTAL_CALLS = 100` и ограничением глубины `MAX_ACTION_DEPTH = 4`.
-- Для REST-операций (`source="openapi"`) заголовки `default_headers` (Basic/Bearer из `GatewayConfig`) накладываются последними, а при ошибках `4xx/5xx` извлекается краткое сообщение (`detail`/`description`/`message`/`error`, до 200 символов).
-
-### Контур подтверждения (HITL) — [gateway/policy.py](../gateway/policy.py)
-При `REQUIRE_APPROVAL=true` `ApprovalPolicy.inspect_plan()` анализирует каждый шаг плана (включая вложенные шаги кастомных действий) на три класса рисков:
-1. HTTP-метод `DELETE`;
-2. финансово-опасные имена/пути (`refund`, `cancel`, `payout`, `delete`, `deactivate`);
-3. крупная сумма в `body.amount` (число в копейках или объект ЮKassa `{"value": "..."}` ≥ `APPROVAL_AMOUNT_THRESHOLD`).
-
-Если найден хотя бы один риск и не передан валидный `approval_id`, `execute` **не совершает ни одного REST-запроса**, а сохраняет план с SHA-256 хэшем в `ApprovalStore` и возвращает `{"status": "approval_required", "approval_id": ...}`. Подтвердить или отклонить операцию человек может в веб-дашборде (`/ui`) или через `POST /approvals/{id}/approve|reject` (при этом проверка `plan_hash` исключает подмену плана).
-
-### Телеметрия экономии токенов — [gateway/metrics.py](../gateway/metrics.py)
-`GatewayMetrics` рассчитывает детерминированную оценку токенов по компактному JSON:
-- сравнивает реальный размер `tools/list` всех операций каталога (`naive_tokens`) и размер 3 метаинструментов шлюза (`gateway_tokens`);
-- фиксирует фактические потраченные токены на ответы `search`, число реальных REST-вызовов и сэкономленные LLM-раунды (`max(0, rest_calls - 1)` при успешном многошаговом `execute`).
-
-### Гибридный поиск (Regex/фильтры + Code Mode) — [gateway/codemode.py](../gateway/codemode.py)
-
-Инструмент `search` объединяет два взаимоисключающих режима работы по одному и тому же каталогу в памяти:
-
-1. **Серверный фильтр (`filter_catalog`)** — принимает `query` (regex, с безопасным экранированием при невалидном регулярном выражении), `names`, `tag`, `method` и `include_schemas` (по умолчанию `False`):
-   - По умолчанию возвращает только компактные метаданные (`name`, `method`, `path`, `tags`, `description`, `required_args`) — без тяжёлых JSON-схем.
-   - Поиск по `query` идёт по объединённой строке `"{name} {method} {path} {tags} {description}"`.
-   - Идеально для быстрого поиска ручек без риска синтаксических ошибок Python у небольших моделей.
-2. **Code Mode (`search_catalog`)** — принимает Python-выражение `code` и выполняет его в изолированном подпроцессе `AsyncMonty` над списком словарей `tools` с ключами:
-   `name`, `description`, `method`, `path`, `tags`, `required_args`, `source`, `input_schema`, `response_schema`.
-   - Незаменим, когда `include_schemas=True` превышает лимит 16 КиБ (например, `post_payments` в ЮKassa) или модели нужна произвольная проекция / агрегация по каталогу.
-
-Подробности и ограничения см. в разделе «Безопасность».
+### Гибридный поиск — [gateway/codemode.py](../gateway/codemode.py)
+1. **Серверный фильтр (`filter_catalog`)**: принимает `query` (regex с безопасным экранированием), `names`, `tag`, `method`, `include_schemas`, `compact` (сжатая структура для тяжёлых схем вроде `post_payments`) и `include_response_schema`.
+2. **Code Mode (`search_catalog`)**: выполняет Python-выражение `code` в изолированном подпроцессе `AsyncMonty` над списком `tools` (без сети, ФС и переменных окружения).
 
 ### Процессор планов и режим Dry-Run — [gateway/executor.py](../gateway/executor.py)
-`Plan`, `execute_plan(plan, registry)` и `dry_run_plan(plan, registry)` реализуют декларативную оркестрацию REST-операций:
-- предварительная проверка существования всех инструментов и графа зависимостей до первого сетевого запроса;
-- подстановка значений `$ref` (с опциональным `default`), строковых шаблонов `$template`, циклов `for_each` с `$item`, условий `when` (`eq`, `neq`, `in`, `exists`) и политики ошибок `on_error` (`stop` / `continue`);
-- **`dry_run_plan`**: выполняет только безопасные `GET`-шаги (чтобы развернуть `for_each` и оценить условия `when`), симулирует ответы отложенных `GET`-шагов, зависящих от мутаций (`simulated_dependent_read`), блокирует запись и формирует полную сводку последствий `summary` (`affected_ids`, `affected_tools`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`, `planned_mutations` с `depends_on` и `step_trace`).
+`Plan`, `execute_plan_with_stats(...)` и `dry_run_plan(...)` реализуют декларативную оркестрацию:
+- предварительная валидация всех шагов, графа ссылок `$ref`, шаблонов `$template`, циклов `for_each`/`$item`, условий `when` (`eq`, `neq`, `in`, `exists`) и политики ошибок `on_error` (`stop`/`continue`);
+- **Runtime-проверка RBAC и HITL**: помимо статической проверки плана до запуска, суммы и целевые параметры проверяются **в момент раскрытия динамических выражений (`$ref`, `$item`, `$input`)**, что закрывает обход лимитов через косвенные подстановки;
+- **`dry_run_plan`**: реально выполняет только `GET`-шаги (чтобы развернуть `for_each` и вычислить `when`), симулирует зависимые чтения (`simulated_dependent_read`), блокирует любые мутации и возвращает полную сводку последствий (`affected_ids`, `planned_mutations`, `total_amount_minor`, `risky_steps_count`, `would_require_approval`, `step_trace`).
 
-Подробнее — в [docs/PLAN_DSL.md](PLAN_DSL.md).
+Подробный справочник формата планов — в [docs/PLAN_DSL.md](PLAN_DSL.md).
 
-### Мультиагентные роли, пакеты и вебхуки — [gateway/scopes.py](../gateway/scopes.py), [gateway/packs.py](../gateway/packs.py), [gateway/webhooks.py](../gateway/webhooks.py)
-- **`scopes.py`**: определяет роли `analyst` (только `GET`), `support` (`GET`, создание платежей/чеков, возвраты и подтверждения до 50 000 коп. под контролем HITL; блокирует теги `Payouts`, `Webhooks`, `Settings`, `POS links`, `Personal data`) и `admin` (полный доступ + `save_action`). `AgentRegistry` хранит токены в памяти (`_by_token`), включает `strict_auth=true` при непустом `AGENT_TOKENS`, выдаёт новые ключи через `POST /agents` и отдаёт только маскированный `token_preview` в ответах `/agents`.
-- **`packs.py`**: встроенные наборы бизнес-сценариев (`shop_starter`, `yookassa_pro`), которые фильтруются по доступным в текущем каталоге инструментам и устанавливаются в 1 клик (`POST /packs/{id}/install`).
-- **`webhooks.py`**: сохраняет правила подписки в `_webhook_rules.json` (файл пропускается при загрузке `CustomAction`) и при `POST /webhooks/yookassa` извлекает параметры через dot-path (например, `object.id`), после чего прогоняет целевое действие через `ApprovalPolicy`, `dry_run_plan` или `execute_plan`.
+### Контур подтверждения (HITL) с защитой от гонки — [gateway/policy.py](../gateway/policy.py)
+При `REQUIRE_APPROVAL=true` `ApprovalPolicy` анализирует все шаги плана (включая развёрнутые кастомные действия и вычисленные runtime-значения) на три класса рисков:
+1. HTTP-метод `DELETE`;
+2. финансово-критичные имена/пути (`refund`, `cancel`, `payout`, `delete`, `deactivate`);
+3. крупная сумма в `amount` / `body.amount` (число в копейках или объект ЮKassa `{"value": "..."}` ≥ `APPROVAL_AMOUNT_THRESHOLD`).
 
-### MCP-сервер, дашборд и скачиваемый Skill — [gateway/main.py](../gateway/main.py), [gateway/ui/index.html](../gateway/ui/index.html), [gateway/config.py](../gateway/config.py)
-Оборачивает компоненты в `FastMCP` со Streamable HTTP (`/mcp`), регистрирует 3 метаинструмента (`search`, `execute`, `save_action`), MCP-ресурс `gateway://skill` и предоставляет HTTP-маршруты:
-- `GET /ui` (и редирект с `/`) — 7-вкладочный дашборд: маппинг OpenAPI ↔ MCP, песочница + Dry-Run карточка последствий, витрина бизнес-паков, HITL-очередь, мастер подключения и ролей, симулятор/правила вебхуков ЮKassa и журнал запросов с ролями;
-- `GET /metrics` и `GET /mapping` — JSON API для телеметрии токенов (в т.ч. по агентам) и карты сопоставления;
-- `GET /approvals`, `POST /approvals/{id}/approve|reject`, `GET/POST /policy` — управление HITL;
-- `GET /packs`, `POST /packs/{id}/install` — витрина и установка бизнес-паков;
-- `GET /roles`, `GET/POST/DELETE /agents` — роли доступа и выпуск API-ключей агентам;
-- `GET/POST/DELETE /webhooks/rules`, `GET /webhooks/log`, `POST /webhooks/yookassa` — правила, лог и обработчик вебхуков;
-- `GET /skill` — отдаёт [skills/yookassa-mcp-gateway/SKILL.md](../skills/yookassa-mcp-gateway/SKILL.md);
-- `GET /health`, `GET /catalog`, `GET /actions`, `DELETE /actions/{name}`, `POST /reload`.
+Жизненный цикл заявки в `ApprovalStore` (с персистентностью в SQLite WAL):
+- при обнаружении риска `execute` не делает мутирующих запросов, фиксирует SHA-256 хэш плана (`plan_hash`) и возвращает `{"status": "approval_required", "approval_id": ...}`;
+- при подтверждении выполняется **атомарный переход состояния `pending → approved → executing → executed`** (или `failed`) под блокировкой, что исключает гонку (TOCTOU) и двойное исполнение одного `approval_id`;
+- при повторном вызове `execute(plan, approval_id=...)` проверяется точное совпадение `plan_hash`, что исключает подмену аргументов после одобрения.
 
-### CLI-агент — [agent/main.py](../agent/main.py)
-Минималистичный агент поверх `fastmcp.Client` и `openai.AsyncOpenAI`:
-- загружает из MCP только `search` и `execute`;
-- поддерживает одиночный режим, интерактивный REPL (`-i`) и трассировку (`-v`);
-- дедуплицирует идентичные вызовы инструментов в пределах одного ответа LLM и безопасно обрабатывает оборванный JSON аргументов от небольших локальных моделей.
+### Мультиагентные роли и SHA-256 токены — [gateway/scopes.py](../gateway/scopes.py)
+- Встроенные роли: `analyst` (только `GET`), `support` (`GET`, создание платежей/счетов/чеков, возвраты/подтверждения до 50 000 коп. с блокировкой тегов `Payouts`, `Webhooks`, `Settings`, `POS links`, `Personal data`) и `admin` (полный доступ + `save_action`), плюс произвольные кастомные роли через `POST /roles`.
+- **Хранение токенов**: `AgentRegistry` хранит в SQLite и в оперативном индексе **`_by_token_hash`** исключительно **SHA-256 хэши** выпущенных Bearer-токенов (с кэшем проверки для быстрого доступа на горячем пути `/mcp`). Открытый токен (`yk_mcp_...`) возвращается ровно один раз при создании (`POST /agents`); в списках отображается только маскированный `token_preview`.
+- При непустом `AGENT_TOKENS` или создании динамических агентов в защищённом режиме активируется строгая проверка токена (`strict_auth=true`).
+
+### Бизнес-паки и вебхуки — [gateway/packs.py](../gateway/packs.py), [gateway/webhooks.py](../gateway/webhooks.py)
+- **`packs.py`**: встроенные 1-клик наборы сценариев, фильтруемые по совместимости с текущим каталогом:
+  - `yookassa_hackathon_pro` — сценарии поверх 9 инструментов официального MCP `/hackathon` (сверка платежей и чеков 54-ФЗ, быстрый счёт с проверкой статуса, безопасный возврат);
+  - `yookassa_pro` — аудит платежа (платёж + чеки + возвраты) и список `waiting_for_capture` поверх OpenAPI REST API v3;
+  - `yookassa_sandbox_mcp` и `shop_starter` — наборы для песочницы и локального демо-стенда.
+- **`webhooks.py`**: правила подписки на события ЮKassa (например, `payment.waiting_for_capture`, `payment.succeeded`) с извлечением аргументов по dot-path (`object.id`) и прогоном целевого действия через `ApprovalPolicy` / `dry_run` / `execute`.
+
+### Телеметрия, персистентность и веб-интерфейс — [gateway/metrics.py](../gateway/metrics.py), [gateway/storage.py](../gateway/storage.py), [gateway/main.py](../gateway/main.py), [gateway/ui/index.html](../gateway/ui/index.html)
+- **`GatewayMetrics`**: детерминированный расчёт байт/токенов, сэкономленных LLM-раундов и журнал событий с разбивкой по аккаунтам (`account_id`) и ролям агентов.
+- **`GatewayStorage`**: SQLite в режиме WAL (`/data/gateway.db`) для агентов (SHA-256 хэши), аккаунтов, HITL-заявок, политики, правил вебхуков, метрик и журнала аудита.
+- **HTTP и UI-маршруты (`gateway/main.py`)**:
+  - `GET /ui` (редирект с `/`) — обновлённый светлый интерфейс в стиле ЮKassa из **5 разделов**: *Обзор*, *Инструменты и паки*, *Песочница (Plan DSL + Dry-Run)*, *Агенты и доступы (RBAC)*, *Безопасность и аудит (HITL + Вебхуки)*.
+  - `GET /api/dashboard` — единый агрегированный снимок для быстрого рендера UI (статус, метрики, каталог, роли, паки, политика, `demo_mode`).
+  - `GET /ready` и `GET /health` — readiness/liveness пробы (для Dokploy/Docker `HEALTHCHECK`).
+  - `GET /skill` и MCP-ресурс `gateway://skill` — скачиваемый [`SKILL.md`](../skills/yookassa-mcp-gateway/SKILL.md).
+  - Управляющие маршруты (`/policy`, `/approvals`, `/agents`, `/roles`, `/packs`, `/openapi/custom`, `/webhooks/*`, `/reload`, `/admin/*`), защищённые `X-Admin-Key` и политикой `DEMO_MODE`.
 
 ---
 
-## 2. Поток выполнения запроса пользователя
+## 3. Поток выполнения запроса
 
 ```mermaid
 sequenceDiagram
-    participant U as "Пользователь"
-    participant A as "LLM / CLI-агент"
-    participant MCP as "MCP-шлюз (/mcp)"
-    participant M as "Monty Sandbox"
-    participant EX as "Plan Executor"
-    participant API as "REST API"
+    participant U as "Мерчант / Покупатель"
+    participant A as "AI-агент (Cursor / Claude / Qwen)"
+    participant GW as "YooGate MCP (/mcp)"
+    participant SEC as "RBAC + HITL + Dry-Run"
+    participant UP as "Official MCP (/hackathon) / REST v3"
 
-    U->>A: Задача (например, чек по платежу + возврат)
-    A->>MCP: search("[{'name': t['name'], 'tags': t['tags']} for t in tools]")
-    MCP->>M: Выполнить код без сети/ФС
-    M-->>MCP: Компактный список операций
-    MCP-->>A: result
-    A->>MCP: search("[t['input_schema'] for t in tools if t['name'] == ...]")
-    MCP-->>A: Нужные схемы аргументов
-    A->>MCP: execute(plan={steps: [...], return: [...]})
-    MCP->>EX: Валидация Plan + snapshot()
-    loop Шаги плана (с $ref, for_each, when)
-        EX->>API: REST-запрос (HTTPX)
-        API-->>EX: JSON-ответ (сохраняется локально в results)
+    U->>A: Задача (например, сверка чеков или возврат)
+    A->>GW: search(query="payment|receipt") [Bearer SHA-256]
+    GW-->>A: Компактный список разрешённых ролью инструментов
+    A->>GW: execute(plan={...}, dry_run=true)
+    GW->>SEC: Проверка роли, лимитов сумм и симуляция мутаций
+    SEC-->>A: Сводка последствий (affected_ids, total_amount_minor)
+    A->>GW: execute(plan={...}, dry_run=false)
+    alt Рискованная операция и HITL включён
+        SEC-->>A: approval_required (approval_id + plan_hash)
+        U->>GW: POST /approvals/{id}/approve (атомарно approved -> executing)
+        GW->>UP: Выполнение плана с авто-Idempotence-Key
+        UP-->>GW: JSON-результат
+    else Безопасная операция или в рамках лимита
+        GW->>UP: Выполнение шагов плана ($ref, for_each, when)
+        UP-->>GW: JSON-результат
     end
-    EX-->>MCP: Только шаги из return
-    MCP-->>A: Конечный результат
+    GW-->>A: Только шаги из plan.return
     A-->>U: Итоговый ответ
 ```
 
 ---
 
-## 3. Модель безопасности
+## 4. Модель безопасности
 
-1. **Изоляция поиска (`search`)**:
-   - используется отдельный процесс `AsyncMonty` (никаких `eval`/`exec` в основном процессе);
-   - код поиска ограничен **4 КиБ**, время выполнения — **250 мс**, память — **16 МиБ**, размер возвращаемого JSON — **16 КиБ**;
-   - в песочницу не передаются сеть, файловая система, переменные окружения и HTTP-клиенты.
-2. **Фиксированный целевой API (защита от SSRF)**:
-   - все REST-запросы идут строго на `REST_BASE_URL`;
-   - поле `servers` внутри OpenAPI игнорируется;
-   - `follow_redirects=False` — HTTP-редиректы не выполняются.
-3. **Защита путей и заголовков**:
-   - path-параметры проверяются на пустые значения, `.`, `..`, `/`, `\` и URL-экранируются через `quote(..., safe="")`;
-   - значения заголовков отклоняются при наличии `\r` или `\n`;
-   - служебные и чувствительные заголовки (`Host`, `Authorization`, `Proxy-Authorization`, `Cookie`, `Content-Length`, `Transfer-Encoding`, `Connection`, `Upgrade`) заблокированы для пользовательских аргументов (`BLOCKED_HEADERS`);
-   - учётные данные из `GatewayConfig` подставляются в `ToolRegistry` в самом конце и недоступны ни модели, ни коду в Monty.
-4. **Бюджеты выполнения планов (`execute`)**:
-   - максимум **50 шагов** в плане (`MAX_STEPS`);
-   - максимум **50 элементов** в одном `for_each` (`MAX_FOREACH_ITEMS`);
-   - максимум **100 реальных HTTP-вызовов** на весь план (`MAX_TOTAL_CALLS`).
+1. **Изоляция секретов ЮKassa**: учётные данные (`REST_BASIC_AUTH_*`, `REST_BEARER_TOKEN`, `UPSTREAM_MCP_TOKEN`) подставляются только на исходящих HTTP-запросах шлюза и недоступны LLM, Monty и клиентским API.
+2. **Хранение токенов агентов**: в SQLite и памяти хранятся только SHA-256 хэши (`_by_token_hash`), сравнение идёт по хэшу с кэшированием.
+3. **Изоляция Code Mode (`search`)**: отдельный процесс `AsyncMonty` (код ≤ 4 КиБ, CPU ≤ 250 мс, RAM ≤ 16 МиБ, вывод ≤ 16 КиБ, без сети и ФС).
+4. **Защита от SSRF и инъекций заголовков**: все REST-запросы идут строго на `REST_BASE_URL` с `follow_redirects=False`, поле `servers` из OpenAPI игнорируется, path-параметры экранируются, `BLOCKED_HEADERS` заблокированы для пользовательских аргументов.
+5. **Защита периметра (`gateway/security.py`)**: проверка `X-Admin-Key`, секрета и официальных CIDR ЮKassa для `/webhooks/yookassa`, корректное извлечение клиентского IP (`CF-Connecting-IP`, `X-Forwarded-For`, `X-Real-IP` при `TRUST_PROXY_HEADERS=true`), rate-limiter (`RATE_LIMIT_RPM`) и безопасный режим `DEMO_MODE` для публичного стенда.
+6. **Бюджеты выполнения планов**: `MAX_STEPS = 50`, `MAX_FOREACH_ITEMS = 50`, `MAX_TOTAL_CALLS = 100`, `MAX_ACTION_DEPTH = 4`.
