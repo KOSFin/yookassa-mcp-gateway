@@ -60,221 +60,263 @@ async def run_demo() -> None:
             Client(f"{gw_url}/mcp") as mcp,
             httpx.AsyncClient() as http,
         ):
-        # 1. MCP tools/list vs /catalog
-        _banner("1. MCP tools/list и интроспекция /catalog")
-        mcp_tools = [t.name for t in await mcp.list_tools()]
-        catalog = (await http.get(f"{gw_url}/catalog")).raise_for_status().json()
-        print("Внешние MCP-инструменты:", mcp_tools)
-        print(f"Операций во внутреннем каталоге (/catalog): {catalog['count']}")
-        assert mcp_tools == ["search", "execute", "save_action"]
-        assert catalog["count"] == 7
+            # 1. MCP tools/list vs /catalog
+            _banner("1. MCP tools/list и интроспекция /catalog")
+            mcp_tools = [t.name for t in await mcp.list_tools()]
+            catalog = (await http.get(f"{gw_url}/catalog")).raise_for_status().json()
+            print("Внешние MCP-инструменты:", mcp_tools)
+            print(f"Операций во внутреннем каталоге (/catalog): {catalog['count']}")
+            assert mcp_tools == ["search", "execute", "save_action"]
+            assert catalog["count"] == 7
 
-        # 2. Code Mode search in Monty
-        _banner("2. Code Mode: поиск инструментов и схем в песочнице Monty")
-        by_tag = (
-            await mcp.call_tool(
-                "search",
-                {
-                    "code": '[{"name": t["name"], "method": t["method"], "path": t["path"]} '
-                    'for t in tools if "Payments" in t["tags"]]'
-                },
-            )
-        ).structured_content["result"]
-        print("Операции с тегом Payments:", json.dumps(by_tag, ensure_ascii=False))
-        assert len(by_tag) == 4
+            # 2. Code Mode search in Monty
+            _banner("2. Code Mode: поиск инструментов и схем в песочнице Monty")
+            by_tag = (
+                await mcp.call_tool(
+                    "search",
+                    {
+                        "code": '[{"name": t["name"], "method": t["method"], "path": t["path"]} '
+                        'for t in tools if "Payments" in t["tags"]]'
+                    },
+                )
+            ).structured_content["result"]
+            print("Операции с тегом Payments:", json.dumps(by_tag, ensure_ascii=False))
+            assert len(by_tag) == 4
 
-        create_schema = (
-            await mcp.call_tool(
-                "search",
-                {"code": '[t["input_schema"] for t in tools if t["name"] == "create_payment"][0]'},
-            )
-        ).structured_content["result"]
-        print("Обязательные аргументы create_payment:", create_schema["required"])
-        assert create_schema["required"] == ["body"]
+            create_schema = (
+                await mcp.call_tool(
+                    "search",
+                    {"code": '[t["input_schema"] for t in tools if t["name"] == "create_payment"][0]'},
+                )
+            ).structured_content["result"]
+            print("Обязательные аргументы create_payment:", create_schema["required"])
+            assert create_schema["required"] == ["body"]
 
-        # 3. Multi-action chain ($ref + $template)
-        _banner("3. Цепочка вызовов execute: create_payment -> get_receipt -> create_refund ($ref + $template)")
-        chain_plan = {
-            "steps": [
-                {
-                    "id": "p",
-                    "tool": "create_payment",
-                    "arguments": {"body": {"amount": 4200, "description": "Демо заказ"}},
-                },
-                {
-                    "id": "r",
-                    "tool": "get_receipt",
-                    "arguments": {"receipt_id": {"$ref": "p.receipt_id"}},
-                },
-                {
-                    "id": "ref",
-                    "tool": "create_refund",
-                    "arguments": {
-                        "body": {
-                            "payment_id": {"$ref": "p.id"},
-                            "reason": {"$template": "Автовозврат по чеку {r.id} на {r.amount} коп."},
+            # 3. Multi-action chain ($ref + $template)
+            _banner("3. Цепочка вызовов execute: create_payment -> get_receipt -> create_refund ($ref + $template)")
+            chain_plan = {
+                "steps": [
+                    {
+                        "id": "p",
+                        "tool": "create_payment",
+                        "arguments": {"body": {"amount": 4200, "description": "Демо заказ"}},
+                    },
+                    {
+                        "id": "r",
+                        "tool": "get_receipt",
+                        "arguments": {"receipt_id": {"$ref": "p.receipt_id"}},
+                    },
+                    {
+                        "id": "ref",
+                        "tool": "create_refund",
+                        "arguments": {
+                            "body": {
+                                "payment_id": {"$ref": "p.id"},
+                                "reason": {"$template": "Автовозврат по чеку {r.id} на {r.amount} коп."},
+                            }
+                        },
+                    },
+                ],
+                "return": ["r", "ref"],
+            }
+            chain_out = (await mcp.call_tool("execute", {"plan": chain_plan})).structured_content
+            print("Результат цепочки:", json.dumps(chain_out, ensure_ascii=False))
+            assert chain_out["r"]["amount"] == 4200
+            assert chain_out["ref"]["reason"].startswith("Автовозврат по чеку ")
+
+            # 4. Batch for_each + $item + when
+            _banner("4. Пакетный и условный план: for_each + $item + when")
+            batch_plan = {
+                "steps": [
+                    {
+                        "id": "succeeded",
+                        "tool": "list_payments",
+                        "arguments": {"status": "succeeded"},
+                    },
+                    {
+                        "id": "receipts",
+                        "tool": "get_receipt",
+                        "for_each": {"$ref": "succeeded"},
+                        "arguments": {"receipt_id": {"$item": "receipt_id"}},
+                    },
+                    {
+                        "id": "p3",
+                        "tool": "get_payment",
+                        "arguments": {"payment_id": "demo-3"},
+                    },
+                    {
+                        "id": "captured_p3",
+                        "tool": "capture_payment",
+                        "when": {"ref": "p3.status", "eq": "pending"},
+                        "arguments": {"payment_id": {"$ref": "p3.id"}},
+                    },
+                ],
+                "return": ["receipts", "captured_p3"],
+            }
+            batch_out = (await mcp.call_tool("execute", {"plan": batch_plan})).structured_content
+            print("Чеки успешных платежей:", [r["id"] for r in batch_out["receipts"]])
+            print("Статус demo-3 после capture_payment:", batch_out["captured_p3"]["status"])
+            assert [r["id"] for r in batch_out["receipts"]] == ["receipt-1", "receipt-2"]
+            assert batch_out["captured_p3"]["status"] == "succeeded"
+
+            # 5. Live automatic OpenAPI expansion (no /reload!)
+            _banner("5. Автоматическое обновление каталога при изменении OpenAPI (без POST /reload)")
+            (await http.post(f"{api_url}/_demo/enable-extra-routes")).raise_for_status()
+            async with asyncio.timeout(3):
+                while True:
+                    found = (
+                        await mcp.call_tool(
+                            "search",
+                            {"code": '[t["name"] for t in tools if t["name"] == "get_payment_summary"]'},
+                        )
+                    ).structured_content["result"]
+                    if found == ["get_payment_summary"]:
+                        break
+                    await asyncio.sleep(0.05)
+            health = (await http.get(f"{gw_url}/health")).raise_for_status().json()
+            summary = (
+                await mcp.call_tool(
+                    "execute",
+                    {"plan": {"steps": [{"id": "s", "tool": "get_payment_summary"}], "return": ["s"]}},
+                )
+            ).structured_content["s"]
+            print(f"Каталог обновлён автоматически (tools={health['tools']}, reload_count={health['reload_count']})")
+            print("Результат нового инструмента get_payment_summary:", json.dumps(summary, ensure_ascii=False))
+            assert health["tools"] == 9
+            assert summary["succeeded_count"] == 3
+
+            # 6. Full real YooKassa OpenAPI (36/36)
+            _banner("6. Компиляция полной спецификации ЮKassa (specs/yookassa.yaml)")
+            async with AsyncMonty(max_processes=1, request_timeout=2) as monty:
+                yoo_doc = await load_openapi(str(YOO_SPEC), http)
+                yoo_comp = compile_openapi(yoo_doc)
+                yoo_reg = ToolRegistry("https://api.yookassa.ru/v3", http)
+                yoo_reg.replace(yoo_comp.tools)
+                tags = await search_catalog("sorted(list({tag for t in tools for tag in t['tags']}))", yoo_reg, monty)
+                post_payments = await search_catalog(
+                    '[{"name": t["name"], "required": t["input_schema"]["required"], '
+                    '"params": list(t["input_schema"]["properties"].keys())} '
+                    'for t in tools if t["name"] == "post_payments"][0]',
+                    yoo_reg,
+                    monty,
+                )
+                print(f"Скомпилировано операций: {len(yoo_comp.tools)} (пропущено: {len(yoo_comp.skipped)})")
+                print("Теги ЮKassa:", tags)
+                print(
+                    "Сводка post_payments (Idempotence-Key автогенерируется):",
+                    json.dumps(post_payments, ensure_ascii=False),
+                )
+                assert len(yoo_comp.tools) == 36
+                assert yoo_comp.skipped == {}
+
+            # 7. Cross-agent custom merchant action (save_action -> search -> execute) & downloadable skill
+            _banner("7. Кастомное действие продавца (save_action -> search -> execute) и /skill")
+            saved_action = (
+                await mcp.call_tool(
+                    "save_action",
+                    {
+                        "name": "payment_with_receipt",
+                        "description": "Получить платёж и его чек по payment_id за один вызов",
+                        "tags": ["Payments", "Receipts"],
+                        "input_schema": {
+                            "type": "object",
+                            "properties": {"payment_id": {"type": "string"}},
+                            "required": ["payment_id"],
+                            "additionalProperties": False,
+                        },
+                        "plan": {
+                            "steps": [
+                                {
+                                    "id": "p",
+                                    "tool": "get_payment",
+                                    "arguments": {"payment_id": {"$input": "payment_id"}},
+                                },
+                                {
+                                    "id": "r",
+                                    "tool": "get_receipt",
+                                    "arguments": {"receipt_id": {"$ref": "p.receipt_id"}},
+                                },
+                            ],
+                            "return": ["p", "r"],
+                        },
+                    },
+                )
+            ).structured_content
+            print("Агент #1 сохранил действие:", json.dumps(saved_action, ensure_ascii=False))
+
+            discovered_custom = (
+                await mcp.call_tool("search", {"tag": "Custom"})
+            ).structured_content["result"]
+            print("Агент #2 нашёл в пуле:", [t["name"] for t in discovered_custom])
+            assert [t["name"] for t in discovered_custom] == ["payment_with_receipt"]
+
+            custom_out = (
+                await mcp.call_tool(
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {
+                                    "id": "res",
+                                    "tool": "payment_with_receipt",
+                                    "arguments": {"payment_id": "demo-2"},
+                                }
+                            ],
+                            "return": ["res"],
                         }
                     },
-                },
-            ],
-            "return": ["r", "ref"],
-        }
-        chain_out = (await mcp.call_tool("execute", {"plan": chain_plan})).structured_content
-        print("Результат цепочки:", json.dumps(chain_out, ensure_ascii=False))
-        assert chain_out["r"]["amount"] == 4200
-        assert chain_out["ref"]["reason"].startswith("Автовозврат по чеку ")
+                )
+            ).structured_content["res"]
+            print("Результат вызова payment_with_receipt(demo-2):", json.dumps(custom_out, ensure_ascii=False))
+            assert custom_out["r"]["id"] == "receipt-2"
 
-        # 4. Batch for_each + $item + when
-        _banner("4. Пакетный и условный план: for_each + $item + when")
-        batch_plan = {
-            "steps": [
-                {
-                    "id": "succeeded",
-                    "tool": "list_payments",
-                    "arguments": {"status": "succeeded"},
-                },
-                {
-                    "id": "receipts",
-                    "tool": "get_receipt",
-                    "for_each": {"$ref": "succeeded"},
-                    "arguments": {"receipt_id": {"$item": "receipt_id"}},
-                },
-                {
-                    "id": "p3",
-                    "tool": "get_payment",
-                    "arguments": {"payment_id": "demo-3"},
-                },
-                {
-                    "id": "captured_p3",
-                    "tool": "capture_payment",
-                    "when": {"ref": "p3.status", "eq": "pending"},
-                    "arguments": {"payment_id": {"$ref": "p3.id"}},
-                },
-            ],
-            "return": ["receipts", "captured_p3"],
-        }
-        batch_out = (await mcp.call_tool("execute", {"plan": batch_plan})).structured_content
-        print("Чеки успешных платежей:", [r["id"] for r in batch_out["receipts"]])
-        print("Статус demo-3 после capture_payment:", batch_out["captured_p3"]["status"])
-        assert [r["id"] for r in batch_out["receipts"]] == ["receipt-1", "receipt-2"]
-        assert batch_out["captured_p3"]["status"] == "succeeded"
+            skill_md = (await http.get(f"{gw_url}/skill")).raise_for_status().text
+            assert "yookassa-mcp-gateway" in skill_md
+            print(f"Скачиваемый Skill (/skill): {len(skill_md)} байт")
 
-        # 5. Live automatic OpenAPI expansion (no /reload!)
-        _banner("5. Автоматическое обновление каталога при изменении OpenAPI (без POST /reload)")
-        (await http.post(f"{api_url}/_demo/enable-extra-routes")).raise_for_status()
-        async with asyncio.timeout(3):
-            while True:
-                found = (
-                    await mcp.call_tool(
-                        "search",
-                        {"code": '[t["name"] for t in tools if t["name"] == "get_payment_summary"]'},
-                    )
-                ).structured_content["result"]
-                if found == ["get_payment_summary"]:
-                    break
-                await asyncio.sleep(0.05)
-        health = (await http.get(f"{gw_url}/health")).raise_for_status().json()
-        summary = (
-            await mcp.call_tool(
-                "execute",
-                {"plan": {"steps": [{"id": "s", "tool": "get_payment_summary"}], "return": ["s"]}},
-            )
-        ).structured_content["s"]
-        print(f"Каталог обновлён автоматически (tools={health['tools']}, reload_count={health['reload_count']})")
-        print("Результат нового инструмента get_payment_summary:", json.dumps(summary, ensure_ascii=False))
-        assert health["tools"] == 9
-        assert summary["succeeded_count"] == 3
+            # 8. Human-in-the-Loop (HITL) approval + live /metrics token savings
+            _banner("8. Контур безопасности (HITL) и телеметрия экономии токенов (/metrics)")
+            (await http.post(f"{gw_url}/policy", json={"enabled": True, "amount_threshold": 10000})).raise_for_status()
+            blocked = (
+                await mcp.call_tool(
+                    "execute",
+                    {
+                        "plan": {
+                            "steps": [
+                                {
+                                    "id": "ref",
+                                    "tool": "create_refund",
+                                    "arguments": {"body": {"payment_id": "demo-1", "reason": "HITL demo"}},
+                                }
+                            ],
+                            "return": ["ref"],
+                        }
+                    },
+                )
+            ).structured_content
+            print("Запрос возврата остановлен политикой HITL:", json.dumps(blocked, ensure_ascii=False))
+            assert blocked["status"] == "approval_required"
 
-        # 6. Full real YooKassa OpenAPI (36/36)
-        _banner("6. Компиляция полной спецификации ЮKassa (specs/yookassa.yaml)")
-        async with AsyncMonty(max_processes=1, request_timeout=2) as monty:
-            yoo_doc = await load_openapi(str(YOO_SPEC), http)
-            yoo_comp = compile_openapi(yoo_doc)
-            yoo_reg = ToolRegistry("https://api.yookassa.ru/v3", http)
-            yoo_reg.replace(yoo_comp.tools)
-            tags = await search_catalog("sorted(list({tag for t in tools for tag in t['tags']}))", yoo_reg, monty)
-            post_payments = await search_catalog(
-                '[{"name": t["name"], "required": t["input_schema"]["required"], '
-                '"params": list(t["input_schema"]["properties"].keys())} '
-                'for t in tools if t["name"] == "post_payments"][0]',
-                yoo_reg,
-                monty,
-            )
-            print(f"Скомпилировано операций: {len(yoo_comp.tools)} (пропущено: {len(yoo_comp.skipped)})")
-            print("Теги ЮKassa:", tags)
+            approved = (
+                await http.post(f"{gw_url}/approvals/{blocked['approval_id']}/approve")
+            ).raise_for_status().json()
+            print("После подтверждения человеком:", json.dumps(approved["result"], ensure_ascii=False))
+            assert approved["approval"]["status"] == "executed"
+
+            metrics = (await http.get(f"{gw_url}/metrics")).raise_for_status().json()
             print(
-                "Сводка post_payments (Idempotence-Key автогенерируется):",
-                json.dumps(post_payments, ensure_ascii=False),
-            )
-            assert len(yoo_comp.tools) == 36
-            assert yoo_comp.skipped == {}
-
-        # 7. Cross-agent custom merchant action (save_action -> search -> execute) & downloadable skill
-        _banner("7. Кастомное действие продавца (save_action -> search -> execute) и /skill")
-        saved_action = (
-            await mcp.call_tool(
-                "save_action",
-                {
-                    "name": "payment_with_receipt",
-                    "description": "Получить платёж и его чек по payment_id за один вызов",
-                    "tags": ["Payments", "Receipts"],
-                    "input_schema": {
-                        "type": "object",
-                        "properties": {"payment_id": {"type": "string"}},
-                        "required": ["payment_id"],
-                        "additionalProperties": False,
+                "Телеметрия /metrics:",
+                json.dumps(
+                    {
+                        "totals": metrics["totals"],
+                        "comparison": metrics["comparison"],
                     },
-                    "plan": {
-                        "steps": [
-                            {
-                                "id": "p",
-                                "tool": "get_payment",
-                                "arguments": {"payment_id": {"$input": "payment_id"}},
-                            },
-                            {
-                                "id": "r",
-                                "tool": "get_receipt",
-                                "arguments": {"receipt_id": {"$ref": "p.receipt_id"}},
-                            },
-                        ],
-                        "return": ["p", "r"],
-                    },
-                },
+                    ensure_ascii=False,
+                ),
             )
-        ).structured_content
-        print("Агент #1 сохранил действие:", json.dumps(saved_action, ensure_ascii=False))
+            assert metrics["totals"]["llm_roundtrips_saved"] >= 1
 
-        discovered_custom = (
-            await mcp.call_tool("search", {"tag": "Custom"})
-        ).structured_content["result"]
-        print("Агент #2 нашёл в пуле:", [t["name"] for t in discovered_custom])
-        assert [t["name"] for t in discovered_custom] == ["payment_with_receipt"]
-
-        custom_out = (
-            await mcp.call_tool(
-                "execute",
-                {
-                    "plan": {
-                        "steps": [
-                            {
-                                "id": "res",
-                                "tool": "payment_with_receipt",
-                                "arguments": {"payment_id": "demo-2"},
-                            }
-                        ],
-                        "return": ["res"],
-                    }
-                },
-            )
-        ).structured_content["res"]
-        print("Результат вызова payment_with_receipt(demo-2):", json.dumps(custom_out, ensure_ascii=False))
-        assert custom_out["r"]["id"] == "receipt-2"
-
-        skill_md = (await http.get(f"{gw_url}/skill")).raise_for_status().text
-        assert "yookassa-mcp-gateway" in skill_md
-        print(f"Скачиваемый Skill (/skill): {len(skill_md)} байт")
-
-    print("\nВсе 7 сценариев демонстрации выполнены успешно.")
+    print("\nВсе 8 сценариев демонстрации выполнены успешно.")
 
 
 if __name__ == "__main__":

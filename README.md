@@ -8,7 +8,11 @@
 2. **`execute(plan)` (Multi-action Plan)** — модель передаёт декларативный JSON-план цепочки REST-запросов (с подстановкой `$ref`, шаблонами `$template`, циклами `for_each`, условиями `when` и политикой ошибок `on_error`), а сервер сам валидирует и выполняет весь сценарий без промежуточных прогонов через LLM.
 3. **`save_action(...)` (Кастомные действия продавца)** — ИИ может сохранить новый переиспользуемый сценарий с входными параметрами (`$input`) прямо на сервере (`custom_actions/*.json`). Действие попадает в общий пул каталога (`source: "custom"`, тег `Custom`), переживает перезапуски и обновления OpenAPI, и **любой другой агент**, подключённый к аккаунту продавца, сразу находит его через `search(...)` и запускает через `execute(...)`.
 
-В комплекте также идёт **готовый скачиваемый Agent Skill** для LLM-клиентов продавца — [skills/yookassa-mcp-gateway/SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) (доступен прямо с сервера через `GET /skill` и MCP-ресурс `gateway://skill`).
+В комплекте также идут:
+- **Веб-дашборд и визуализатор OpenAPI ↔ MCP** (`GET /ui`) — живое сопоставление эндпоинтов OpenAPI, инструментов официального MCP ЮKassa и кастомных действий, счётчик экономии токенов, песочница `search`/`execute`, очередь подтверждений HITL и журнал запросов.
+- **Прокси официального MCP ЮKassa** (`UPSTREAM_MCP_URL` + `UPSTREAM_MCP_TOKEN`) — объединяет официальный MCP ЮKassa с OpenAPI REST-операциями и кастомными действиями в единый каталог.
+- **Контур подтверждения человеком (Human-in-the-Loop)** — перехват рискованных операций (возвраты, удаления, выплаты, крупные суммы) до явного подтверждения через `/ui` или API.
+- **Готовый скачиваемый Agent Skill** для LLM-клиентов продавца — [skills/yookassa-mcp-gateway/SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) (доступен прямо с сервера через `GET /skill` и MCP-ресурс `gateway://skill`).
 
 При изменении OpenAPI (по HTTP с поддержкой `ETag` / `If-Modified-Since` или в локальном YAML/JSON-файле) фоновый watcher автоматически перекомпилирует каталог и атомарно обновляет его без перезапуска шлюза.
 
@@ -74,27 +78,36 @@ make demo
 ```
 
 Полезные эндпоинты шлюза:
+- `http://127.0.0.1:8000/ui` — **веб-дашборд** (визуализация OpenAPI ↔ MCP, песочница, кастомные действия, HITL-очередь, метрики токенов, журнал запросов).
 - `http://127.0.0.1:8000/mcp` — Streamable HTTP точка подключения для любого MCP-клиента (плюс MCP-ресурс `gateway://skill`).
 - `GET http://127.0.0.1:8000/skill` — скачать готовый [SKILL.md](skills/yookassa-mcp-gateway/SKILL.md) для подключения к агенту продавца (`curl -fsS http://127.0.0.1:8000/skill -o SKILL.md`).
-- `GET http://127.0.0.1:8000/health` — состояние шлюза, хэш OpenAPI, счётчики OpenAPI-инструментов и кастомных действий, интервал опроса.
-- `GET http://127.0.0.1:8000/catalog` — компактный список скомпилированных операций и кастомных действий (`name`, `method`, `path`, `tags`, `required_args`, `source`).
+- `GET http://127.0.0.1:8000/metrics` и `GET http://127.0.0.1:8000/mapping` — живая статистика экономии токенов и детальная карта сопоставления OpenAPI ↔ MCP.
+- `GET http://127.0.0.1:8000/approvals` и `GET/POST http://127.0.0.1:8000/policy` — очередь и политика подтверждений (HITL).
+- `GET http://127.0.0.1:8000/health` — состояние шлюза, хэш OpenAPI, счётчики OpenAPI / Official MCP / Custom, интервал опроса.
+- `GET http://127.0.0.1:8000/catalog` — компактный список скомпилированных операций и кастомных действий.
 - `GET http://127.0.0.1:8000/actions` / `DELETE /actions/{name}` — просмотр и удаление сохранённых кастомных действий продавца.
-- `POST http://127.0.0.1:8000/reload` — принудительная перекомпиляция OpenAPI-каталога (кастомные действия сохраняются).
+- `POST http://127.0.0.1:8000/reload` — принудительная перекомпиляция OpenAPI-каталога и ресинк официального MCP.
 
-### 3. Проверка автоматического расширения MCP вживую
+### Как руками проверить обновление OpenAPI → MCP (3 способа)
 
-При запущенных `mock_api` (8001) и `gateway` (8000):
-
-```bash
-# Посмотреть текущий каталог (7 операций)
-curl -fsS http://127.0.0.1:8000/catalog | .venv/bin/python -m json.tool
-
-# Включить 2 новых маршрута на демо API (/currencies и /stats/summary)
-curl -fsS -X POST http://127.0.0.1:8001/_demo/enable-extra-routes
-
-# Подождать до 5 секунд (OPENAPI_POLL_INTERVAL=5) и проверить снова — станет 9 операций!
-curl -fsS http://127.0.0.1:8000/health | .venv/bin/python -m json.tool
-```
+1. **Сразу в браузере (рекомендуется для демо):**
+   - Запустите `make run-mock` и `make run-gateway`, откройте `http://127.0.0.1:8000/ui`.
+   - Во вкладке **«OpenAPI ↔ MCP маппинг»** сейчас 7 операций.
+   - В другом терминале добавьте новый эндпоинт на лету:
+     ```bash
+     curl -fsS -X POST http://127.0.0.1:8001/_demo/add-custom-route \
+       -H 'Content-Type: application/json' \
+       -d '{"path":"/promo/check","operation_id":"check_promo","summary":"Проверка промокода","tag":"Promo","sample_response":{"discount":15}}'
+     ```
+   - Через ≤5 секунд (интервал `OPENAPI_POLL_INTERVAL=5`) таблица в `/ui` автоматически обновится и покажет **8-й инструмент `check_promo` с зелёным бейджем `NEW`** — его сразу можно запустить во вкладке «Песочница».
+2. **Включить пакет дополнительных маршрутов на демо API:**
+   ```bash
+   curl -fsS -X POST http://127.0.0.1:8001/_demo/enable-extra-routes
+   ```
+   Через ~5 секунд в `/ui` и `/catalog` автоматически появятся `list_currencies` и `get_payment_summary`.
+3. **Как разработчик — отредактировать локальный файл или код:**
+   - Запустите шлюз на локальный YAML-файл (`OPENAPI_SOURCE=./my_spec.yaml make run-gateway`) или добавьте маршрут прямо в [mock_api/main.py](mock_api/main.py) (запустив uvicorn с `--reload`).
+   - Измените файл спецификации / добавьте `@app.get(...)` — фоновый watcher заметит новый SHA-256 и сразу обновит MCP-каталог.
 
 ---
 
@@ -152,6 +165,11 @@ REST_BASE_URL=http://127.0.0.1:8001 \
 | `OPENAPI_POLL_INTERVAL` | `5.0` | Интервал фоновой проверки OpenAPI в секундах (`0` — отключить опрос) |
 | `HTTP_TIMEOUT_SECS` | `10.0` | Таймаут HTTP-запросов шлюза к OpenAPI и REST API |
 | `CUSTOM_ACTIONS_DIR` | `custom_actions` | Каталог на диске для хранения пользовательских действий (`*.json`) |
+| `UPSTREAM_MCP_URL` | — | URL официального MCP ЮKassa (`https://mcp.yookassa.ru`) для проксирования в общий пул |
+| `UPSTREAM_MCP_TOKEN` | — | Bearer-токен для `UPSTREAM_MCP_URL` (не раскрывается моделям и в логах) |
+| `UPSTREAM_MCP_PREFIX` | — | Необязательный префикс имён инструментов официального MCP |
+| `REQUIRE_APPROVAL` | `false` | Включить HITL-подтверждение для возвратов, удалений и крупных сумм |
+| `APPROVAL_AMOUNT_THRESHOLD` | `10000` | Порог суммы (в копейках), с которого платёж требует HITL-подтверждения |
 | `REST_BASIC_AUTH_USER` | — | Логин Basic Auth (например, `shopId` ЮKassa) |
 | `REST_BASIC_AUTH_PASSWORD` | — | Пароль Basic Auth (секретный ключ ЮKassa) |
 | `REST_BEARER_TOKEN` | — | Bearer-токен (приоритетнее Basic Auth, если заданы оба) |
@@ -204,11 +222,15 @@ yookassa/
     ├── config.py        # Конфигурация из окружения и заголовки авторизации
     ├── compiler.py      # Парсинг OpenAPI 3.0/3.1 и компиляция операций в память
     ├── actions.py       # Хранилище (ActionStore) и модель кастомных действий
+    ├── upstream.py      # Streamable HTTP мост к официальному MCP ЮKassa
+    ├── policy.py        # Политика рисков и очередь подтверждений (HITL)
+    ├── metrics.py       # Детерминированный подсчёт экономии токенов и журнал
     ├── watcher.py       # CatalogManager и фоновый polling OpenAPI (ETag / SHA-256)
-    ├── registry.py      # Единый реестр OpenAPI-операций и кастомных действий
+    ├── registry.py      # Единый реестр (Official MCP + OpenAPI + Custom Actions)
     ├── codemode.py      # Гибридный поиск (regex/фильтры + песочница Pydantic Monty)
     ├── executor.py      # Процессор многошаговых JSON-планов execute(plan)
-    └── main.py          # FastMCP (search, execute, save_action, gateway://skill) + HTTP API
+    ├── ui/index.html    # Веб-дашборд (маппинг OpenAPI ↔ MCP, песочница, HITL, метрики)
+    └── main.py          # FastMCP + HTTP API (/ui, /metrics, /mapping, /approvals, /skill)
 ├── skills/
 │   └── yookassa-mcp-gateway/
 │       └── SKILL.md     # Готовый скачиваемый Skill для ИИ-агентов продавца

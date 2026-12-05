@@ -49,15 +49,29 @@ sequenceDiagram
     end
 ```
 
-### Реестр и кастомные действия продавца — [gateway/registry.py](../gateway/registry.py) и [gateway/actions.py](../gateway/actions.py)
-`ToolRegistry` объединяет два слоя инструментов в одном общем пуле:
-1. **OpenAPI-операции** (`source="openapi"`) — обновляются атомарно через `replace(tools)` при ручном `POST /reload` или фоновом поллинге OpenAPI.
-2. **Кастомные действия продавца** (`source="custom"`, `method="ACTION"`, `path="custom://<name>"`) — создаются любым подключённым агентом через `save_action(...)`, сохраняются `ActionStore` атомарно в `CUSTOM_ACTIONS_DIR/<name>.json` и **не затираются** при обновлении OpenAPI.
+### Реестр, официальный MCP ЮKassa и кастомные действия — [gateway/registry.py](../gateway/registry.py), [gateway/upstream.py](../gateway/upstream.py), [gateway/actions.py](../gateway/actions.py)
+`ToolRegistry` объединяет три слоя инструментов в одном общем пуле:
+1. **Официальный MCP ЮKassa (`source="upstream_mcp"`, тег `Official MCP`)** — подключается через `UpstreamMCPBridge` (`StreamableHttpTransport` + `Authorization: Bearer <token>`). При совпадении имени с OpenAPI автоматически добавляется префикс `mcp_`.
+2. **OpenAPI-операции (`source="openapi"`)** — обновляются атомарно через `replace(tools)` при ручном `POST /reload` или фоновом поллинге OpenAPI.
+3. **Кастомные действия продавца (`source="custom"`, `method="ACTION"`, `path="custom://<name>"`)** — создаются любым подключённым агентом через `save_action(...)`, сохраняются `ActionStore` атомарно в `CUSTOM_ACTIONS_DIR/<name>.json` и **не затираются** при обновлении OpenAPI.
 
-- `register_action(action)` проверяет валидность JSON Schema (`type: "object"`), валидирует план с контекстом допустимых `$input`-ключей, запрещает перезапись OpenAPI-операций и обнаруживает прямые и косвенные циклы зависимостей между кастомными действиями через DFS.
-- `snapshot()` создаёт неглубокую копию обоих словарей на время выполнения плана, поэтому параллельный reload или сохранение нового действия не ломает уже запущенную цепочку шагов.
+- `register_action(action)` проверяет валидность JSON Schema (`type: "object"`), валидирует план с контекстом допустимых `$input`-ключей, запрещает перезапись OpenAPI и upstream MCP операций, а также обнаруживает прямые и косвенные циклы зависимостей через DFS.
+- `snapshot()` создаёт неглубокую копию всех словарей на время выполнения плана, поэтому параллельный reload или сохранение нового действия не ломает уже запущенную цепочку шагов.
 - `call(name, arguments)` при вызове `custom`-действия проверяет входные аргументы по `input_schema` и рекурсивно запускает его `plan` в `execute_plan(...)` с общим лимитом вызовов `MAX_TOTAL_CALLS = 100` и ограничением глубины `MAX_ACTION_DEPTH = 4`.
 - Для REST-операций (`source="openapi"`) заголовки `default_headers` (Basic/Bearer из `GatewayConfig`) накладываются последними, а при ошибках `4xx/5xx` извлекается краткое сообщение (`detail`/`description`/`message`/`error`, до 200 символов).
+
+### Контур подтверждения (HITL) — [gateway/policy.py](../gateway/policy.py)
+При `REQUIRE_APPROVAL=true` `ApprovalPolicy.inspect_plan()` анализирует каждый шаг плана (включая вложенные шаги кастомных действий) на три класса рисков:
+1. HTTP-метод `DELETE`;
+2. финансово-опасные имена/пути (`refund`, `cancel`, `payout`, `delete`, `deactivate`);
+3. крупная сумма в `body.amount` (число в копейках или объект ЮKassa `{"value": "..."}` ≥ `APPROVAL_AMOUNT_THRESHOLD`).
+
+Если найден хотя бы один риск и не передан валидный `approval_id`, `execute` **не совершает ни одного REST-запроса**, а сохраняет план с SHA-256 хэшем в `ApprovalStore` и возвращает `{"status": "approval_required", "approval_id": ...}`. Подтвердить или отклонить операцию человек может в веб-дашборде (`/ui`) или через `POST /approvals/{id}/approve|reject` (при этом проверка `plan_hash` исключает подмену плана).
+
+### Телеметрия экономии токенов — [gateway/metrics.py](../gateway/metrics.py)
+`GatewayMetrics` рассчитывает детерминированную оценку токенов по компактному JSON:
+- сравнивает реальный размер `tools/list` всех операций каталога (`naive_tokens`) и размер 3 метаинструментов шлюза (`gateway_tokens`);
+- фиксирует фактические потраченные токены на ответы `search`, число реальных REST-вызовов и сэкономленные LLM-раунды (`max(0, rest_calls - 1)` при успешном многошаговом `execute`).
 
 ### Гибридный поиск (Regex/фильтры + Code Mode) — [gateway/codemode.py](../gateway/codemode.py)
 
@@ -80,13 +94,13 @@ sequenceDiagram
 
 Подробнее — в [docs/PLAN_DSL.md](PLAN_DSL.md).
 
-### MCP-сервер и скачиваемый Skill — [gateway/main.py](../gateway/main.py) и [gateway/config.py](../gateway/config.py)
+### MCP-сервер, дашборд и скачиваемый Skill — [gateway/main.py](../gateway/main.py), [gateway/ui/index.html](../gateway/ui/index.html), [gateway/config.py](../gateway/config.py)
 Оборачивает компоненты в `FastMCP` со Streamable HTTP (`/mcp`), регистрирует 3 метаинструмента (`search`, `execute`, `save_action`), MCP-ресурс `gateway://skill` и предоставляет HTTP-маршруты:
+- `GET /ui` (и редирект с `/`) — одностраничный веб-дашборд визуализации OpenAPI ↔ MCP, песочницы, HITL и метрик;
+- `GET /metrics` и `GET /mapping` — JSON API для телеметрии токенов и карты сопоставления;
+- `GET /approvals`, `POST /approvals/{id}/approve|reject`, `GET/POST /policy` — управление HITL;
 - `GET /skill` — отдаёт [skills/yookassa-mcp-gateway/SKILL.md](../skills/yookassa-mcp-gateway/SKILL.md);
-- `GET /health` — статус, активный `spec_hash`, счётчики `openapi_tools` / `custom_actions`, время последней проверки/ошибки;
-- `GET /catalog` — сводка всех доступных инструментов (OpenAPI + custom);
-- `GET /actions` и `DELETE /actions/{name}` — просмотр и удаление сохранённых кастомных действий;
-- `POST /reload` — ручная синхронная перекомпиляция OpenAPI.
+- `GET /health`, `GET /catalog`, `GET /actions`, `DELETE /actions/{name}`, `POST /reload`.
 
 ### CLI-агент — [agent/main.py](../agent/main.py)
 Минималистичный агент поверх `fastmcp.Client` и `openai.AsyncOpenAI`:
