@@ -22,6 +22,7 @@ from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
 from gateway.executor import Plan, execute_plan
 from gateway.registry import ToolRegistry
+from gateway.upstream import UpstreamMCPBridge
 from gateway.watcher import CatalogManager
 
 LOGGER = logging.getLogger(__name__)
@@ -66,13 +67,24 @@ def create_gateway(
                 http,
                 default_headers=cfg.build_auth_headers(),
             )
+            upstream_bridge = (
+                UpstreamMCPBridge(
+                    cfg.upstream_mcp_url,
+                    cfg.upstream_mcp_token,
+                    prefix=cfg.upstream_mcp_prefix,
+                    timeout_secs=cfg.http_timeout_secs,
+                )
+                if cfg.upstream_mcp_url
+                else None
+            )
             manager = CatalogManager(
                 cfg.openapi_source,
                 registry,
                 http,
                 poll_interval_secs=cfg.poll_interval_secs,
+                upstream_bridge=upstream_bridge,
             )
-            report = await manager.reload(force=True)
+            report = await manager.reload(force=True, include_upstream=True)
             LOGGER.info("Catalog loaded: %s", report)
 
             store = ActionStore(cfg.custom_actions_dir) if cfg.custom_actions_dir else None
@@ -235,7 +247,7 @@ def create_gateway(
     @mcp.custom_route("/reload", methods=["POST"])
     async def reload(_: Request) -> JSONResponse:
         try:
-            return JSONResponse(await manager.reload(force=True))
+            return JSONResponse(await manager.reload(force=True, include_upstream=True))
         except (
             ValueError,
             KeyError,

@@ -63,6 +63,7 @@ class Tool:
     summary: str = ""
     tags: tuple[str, ...] = ()
     source: str = "openapi"
+    operation_id_explicit: bool = True
 
 
 @dataclass(frozen=True)
@@ -375,6 +376,7 @@ def compile_operation(document: dict, path: str, method: str, item: dict, operat
         response_schema=response_schema(document, operation),
         summary=summary,
         tags=tags,
+        operation_id_explicit=bool(operation.get("operationId")),
     )
 
 

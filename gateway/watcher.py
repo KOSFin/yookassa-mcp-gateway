@@ -1,4 +1,4 @@
-"""Manage catalog reloads, change detection, and automatic background OpenAPI polling."""
+"""Manage catalog reloads, change detection, upstream MCP sync, and automatic OpenAPI polling."""
 
 import asyncio
 import logging
@@ -11,6 +11,7 @@ from jsonschema.exceptions import SchemaError
 
 from gateway.compiler import compile_openapi, fetch_openapi
 from gateway.registry import ToolRegistry
+from gateway.upstream import UpstreamMCPBridge
 
 LOGGER = logging.getLogger(__name__)
 
@@ -20,7 +21,7 @@ def _utc_now_iso() -> str:
 
 
 class CatalogManager:
-    """Coordinates manual and periodic OpenAPI reloads with atomic registry swaps."""
+    """Coordinates manual and periodic OpenAPI + upstream MCP reloads with atomic registry swaps."""
 
     def __init__(
         self,
@@ -29,11 +30,13 @@ class CatalogManager:
         http: httpx.AsyncClient,
         *,
         poll_interval_secs: float = 5.0,
+        upstream_bridge: UpstreamMCPBridge | None = None,
     ) -> None:
         self.source = source
         self.registry = registry
         self.http = http
         self.poll_interval_secs = poll_interval_secs
+        self.upstream_bridge = upstream_bridge
         self._lock = asyncio.Lock()
 
         self.spec_hash: str | None = None
@@ -43,9 +46,30 @@ class CatalogManager:
         self.last_reload_at: str | None = None
         self.last_checked_at: str | None = None
         self.last_error: str | None = None
+        self.upstream_error: str | None = None
         self.skipped: dict[str, str] = {}
+        self.last_diff: dict[str, Any] = {
+            "added": [],
+            "removed": [],
+            "previous_hash": None,
+            "current_hash": None,
+        }
 
-    async def reload(self, *, force: bool = True) -> dict[str, Any]:
+    async def sync_upstream(self) -> dict[str, Any]:
+        if self.upstream_bridge is None:
+            return {"enabled": False, "tools": 0, "error": None}
+        try:
+            tools, remote_names = await self.upstream_bridge.sync_tools()
+            self.registry.replace_upstream(tools, remote_names, self.upstream_bridge)
+            self.upstream_error = None
+            LOGGER.info("Synced %d upstream MCP tools from %s", len(tools), self.upstream_bridge.url)
+            return {"enabled": True, "tools": len(tools), "error": None}
+        except Exception as exc:
+            self.upstream_error = str(exc)
+            LOGGER.warning("Upstream MCP sync failed (%s): %s", self.upstream_bridge.url, exc)
+            return {"enabled": True, "tools": len(self.registry.list_upstream()), "error": str(exc)}
+
+    async def reload(self, *, force: bool = True, include_upstream: bool = False) -> dict[str, Any]:
         async with self._lock:
             loaded = await fetch_openapi(
                 self.source,
@@ -65,7 +89,7 @@ class CatalogManager:
                 self.last_error = None
                 return {
                     "changed": False,
-                    "tools": len(self.registry.list()),
+                    "tools": len(self.registry.list_openapi()),
                     "skipped": self.skipped,
                 }
 
@@ -78,6 +102,7 @@ class CatalogManager:
             new_names = {tool.name for tool in compilation.tools}
             added = sorted(new_names - previous_names)
             removed = sorted(previous_names - new_names)
+            prev_hash = self.spec_hash
 
             self.registry.replace(compilation.tools)
             self.spec_hash = loaded.sha256
@@ -87,6 +112,15 @@ class CatalogManager:
             self.reload_count += 1
             self.last_reload_at = self.last_checked_at
             self.last_error = None
+            self.last_diff = {
+                "added": added,
+                "removed": removed,
+                "previous_hash": prev_hash,
+                "current_hash": loaded.sha256,
+            }
+
+            if include_upstream:
+                await self.sync_upstream()
 
             if added or removed:
                 LOGGER.info("Catalog updated: added=%s removed=%s total=%d", added, removed, len(compilation.tools))
@@ -130,6 +164,7 @@ class CatalogManager:
             "base_url": self.registry.base_url,
             "tools": len(self.registry.list()),
             "openapi_tools": len(self.registry.list_openapi()),
+            "upstream_mcp_tools": len(self.registry.list_upstream()),
             "custom_actions": len(self.registry.list_actions()),
             "skipped": len(self.skipped),
             "spec_hash": self.spec_hash,
@@ -138,6 +173,9 @@ class CatalogManager:
             "last_reload_at": self.last_reload_at,
             "last_checked_at": self.last_checked_at,
             "last_error": self.last_error,
+            "last_diff": self.last_diff,
+            "upstream_mcp_url": self.upstream_bridge.url if self.upstream_bridge else None,
+            "upstream_error": self.upstream_error,
         }
 
     def catalog_view(self) -> dict[str, Any]:
@@ -147,4 +185,5 @@ class CatalogManager:
             "count": len(tools),
             "skipped": self.skipped,
             "spec_hash": self.spec_hash,
+            "last_diff": self.last_diff,
         }

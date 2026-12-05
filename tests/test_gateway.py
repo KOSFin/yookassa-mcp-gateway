@@ -50,7 +50,7 @@ def test_streamable_http_plan_health_catalog_and_manual_reload():
         gw = create_gateway(None, None)
         async with (
             serve(demo) as url,
-            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0)) as gateway,
+            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0, custom_actions_dir="")) as gateway,
         ):
             _ = gw
             async with Client(gateway + "/mcp") as client, httpx.AsyncClient() as http:
@@ -242,7 +242,7 @@ def test_streamable_http_multi_action_foreach_when_and_on_error():
         demo = create_demo_api()
         async with (
             serve(demo) as url,
-            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0)) as gateway,
+            serve(create_gateway(url + "/openapi.json", url, poll_interval_secs=0, custom_actions_dir="")) as gateway,
         ):
             async with Client(gateway + "/mcp") as client:
                 plan = {

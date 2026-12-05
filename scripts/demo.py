@@ -3,6 +3,7 @@
 import asyncio
 import json
 import socket
+import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -45,12 +46,20 @@ def _banner(title: str) -> None:
 
 async def run_demo() -> None:
     demo_api = create_demo_api()
-    async with (
-        _serve(demo_api) as api_url,
-        _serve(create_gateway(f"{api_url}/openapi.json", api_url, poll_interval_secs=0.25)) as gw_url,
-        Client(f"{gw_url}/mcp") as mcp,
-        httpx.AsyncClient() as http,
-    ):
+    with tempfile.TemporaryDirectory() as tmp_actions:
+        async with (
+            _serve(demo_api) as api_url,
+            _serve(
+                create_gateway(
+                    f"{api_url}/openapi.json",
+                    api_url,
+                    poll_interval_secs=0.25,
+                    custom_actions_dir=tmp_actions,
+                )
+            ) as gw_url,
+            Client(f"{gw_url}/mcp") as mcp,
+            httpx.AsyncClient() as http,
+        ):
         # 1. MCP tools/list vs /catalog
         _banner("1. MCP tools/list и интроспекция /catalog")
         mcp_tools = [t.name for t in await mcp.list_tools()]

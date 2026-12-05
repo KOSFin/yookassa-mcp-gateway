@@ -115,7 +115,7 @@ def test_custom_action_execution_nesting_reload_survival_and_guards():
                 )
 
             # 2. Cannot overwrite OpenAPI tool
-            with pytest.raises(ValueError, match="Cannot overwrite OpenAPI tool"):
+            with pytest.raises(ValueError, match="Cannot overwrite OpenAPI"):
                 registry.register_action(
                     CustomAction(
                         name="get_payment",

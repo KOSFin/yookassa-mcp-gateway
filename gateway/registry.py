@@ -1,9 +1,10 @@
-"""Look up compiled OpenAPI tools and persistent custom actions, and execute them safely."""
+"""Look up compiled OpenAPI tools, upstream MCP tools, and custom actions, and execute them safely."""
 
 from __future__ import annotations
 
 from copy import copy
-from typing import Any
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -16,6 +17,9 @@ from referencing import Registry
 from gateway.actions import ACTION_NAME_RE, CustomAction
 from gateway.compiler import PATH_PARAMETER, Tool
 from gateway.executor import Plan, execute_plan
+
+if TYPE_CHECKING:
+    from gateway.upstream import UpstreamMCPBridge
 
 LOCAL_SCHEMAS = Registry()
 
@@ -55,6 +59,7 @@ def _action_as_tool(action: CustomAction) -> Tool:
         summary=action.description,
         tags=action.tags,
         source="custom",
+        operation_id_explicit=True,
     )
 
 
@@ -72,30 +77,65 @@ class ToolRegistry:
         self.http = http
         self._default_headers = dict(default_headers or {})
         self._openapi_tools: dict[str, Tool] = {}
+        self._upstream_tools: dict[str, Tool] = {}
+        self._upstream_remote_names: dict[str, str] = {}
+        self._upstream_bridge: UpstreamMCPBridge | None = None
         self._custom_actions: dict[str, CustomAction] = {}
 
     def replace(self, tools: tuple[Tool, ...]) -> None:
-        """Atomically replace compiled OpenAPI tools while preserving custom actions."""
+        """Atomically replace compiled OpenAPI tools while preserving upstream MCP tools and custom actions."""
         self._openapi_tools = {tool.name: tool for tool in tools}
+
+    def replace_upstream(
+        self,
+        tools: tuple[Tool, ...],
+        remote_names: dict[str, str],
+        bridge: UpstreamMCPBridge | None,
+    ) -> None:
+        """Atomically replace upstream MCP tools, prefixing any name that collides with OpenAPI."""
+        new_upstream: dict[str, Tool] = {}
+        new_remote: dict[str, str] = {}
+        for tool in tools:
+            local_name = tool.name
+            remote_name = remote_names.get(tool.name, tool.name)
+            if local_name in self._openapi_tools or local_name in new_upstream:
+                local_name = f"mcp_{local_name}"
+                while local_name in self._openapi_tools or local_name in new_upstream:
+                    local_name = f"mcp_{local_name}"
+                tool = replace(tool, name=local_name)
+            new_upstream[local_name] = tool
+            new_remote[local_name] = remote_name
+        self._upstream_tools = new_upstream
+        self._upstream_remote_names = new_remote
+        self._upstream_bridge = bridge
 
     def snapshot(self) -> "ToolRegistry":
         snap = copy(self)
         snap._openapi_tools = dict(self._openapi_tools)
+        snap._upstream_tools = dict(self._upstream_tools)
+        snap._upstream_remote_names = dict(self._upstream_remote_names)
         snap._custom_actions = dict(self._custom_actions)
         return snap
 
     def list(self) -> tuple[Tool, ...]:
-        return tuple(self._openapi_tools.values()) + tuple(
-            _action_as_tool(action) for action in self._custom_actions.values()
+        return (
+            tuple(self._upstream_tools.values())
+            + tuple(self._openapi_tools.values())
+            + tuple(_action_as_tool(action) for action in self._custom_actions.values())
         )
 
     def list_openapi(self) -> tuple[Tool, ...]:
         return tuple(self._openapi_tools.values())
 
+    def list_upstream(self) -> tuple[Tool, ...]:
+        return tuple(self._upstream_tools.values())
+
     def list_actions(self) -> tuple[CustomAction, ...]:
         return tuple(self._custom_actions.values())
 
     def get(self, name: str) -> Tool:
+        if name in self._upstream_tools:
+            return self._upstream_tools[name]
         if name in self._openapi_tools:
             return self._openapi_tools[name]
         if name in self._custom_actions:
@@ -105,8 +145,8 @@ class ToolRegistry:
     def register_action(self, action: CustomAction) -> Tool:
         if not ACTION_NAME_RE.fullmatch(action.name):
             raise ValueError(f"Invalid action name: {action.name}")
-        if action.name in self._openapi_tools:
-            raise ValueError(f"Cannot overwrite OpenAPI tool: {action.name}")
+        if action.name in self._openapi_tools or action.name in self._upstream_tools:
+            raise ValueError(f"Cannot overwrite OpenAPI or upstream MCP tool: {action.name}")
         if not isinstance(action.input_schema, dict) or action.input_schema.get("type") != "object":
             raise ValueError('Action input_schema must be a JSON Schema object with "type": "object"')
         try:
@@ -124,18 +164,27 @@ class ToolRegistry:
         except ValidationError as exc:
             raise ValueError(f"Invalid action plan: {exc}") from None
 
+        known_tools = set(self._openapi_tools) | set(self._upstream_tools) | set(self._custom_actions)
         for step in plan_obj.steps:
             if step.tool == action.name:
                 raise ValueError(f"Action {action.name} cannot call itself")
-            if step.tool not in self._openapi_tools and step.tool not in self._custom_actions:
+            if step.tool not in known_tools:
                 raise ValueError(f"Action step references unknown tool: {step.tool}")
 
-        # Detect indirect dependency cycles across custom actions
         adj: dict[str, set[str]] = {
-            name: {s.tool for s in Plan.model_validate(act.plan, context={"input_keys": set((act.input_schema.get("properties") or {}).keys())}).steps if s.tool in self._custom_actions or s.tool == action.name}
+            name: {
+                s.tool
+                for s in Plan.model_validate(
+                    act.plan,
+                    context={"input_keys": set((act.input_schema.get("properties") or {}).keys())},
+                ).steps
+                if s.tool in self._custom_actions or s.tool == action.name
+            }
             for name, act in self._custom_actions.items()
         }
-        adj[action.name] = {s.tool for s in plan_obj.steps if s.tool in self._custom_actions or s.tool == action.name}
+        adj[action.name] = {
+            s.tool for s in plan_obj.steps if s.tool in self._custom_actions or s.tool == action.name
+        }
 
         visiting: set[str] = set()
         visited: set[str] = set()
@@ -185,6 +234,12 @@ class ToolRegistry:
         error = next(Draft202012Validator(tool.input_schema, registry=LOCAL_SCHEMAS).iter_errors(arguments), None)
         if error is not None:
             raise ValueError(f"Invalid arguments at {error.json_path}: {error.validator}")
+
+        if name in self._upstream_tools:
+            if self._upstream_bridge is None:
+                raise ValueError(f"Upstream MCP bridge is not configured for {name}")
+            remote_name = self._upstream_remote_names.get(name, name)
+            return await self._upstream_bridge.call_tool(remote_name, arguments)
 
         if name in self._custom_actions:
             action = self._custom_actions[name]
