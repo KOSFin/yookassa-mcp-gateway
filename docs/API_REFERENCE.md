@@ -62,8 +62,8 @@
 | `GET` | `/mapping` | Публичный | Подробная карта всех инструментов (Official MCP, OpenAPI, Custom) с `input_schema`, `response_schema`, `schema_bytes`, `schema_tokens`, `covered_by_official_mcp`, `is_new`, `is_overlay`. |
 | `GET` | `/metrics` | Публичный | Снимок телеметрии экономии токенов и событий (`GatewayMetrics.snapshot`), с опциональным `?account_id=`. |
 | `POST` | `/api/search` | Публичный в `DEMO_MODE` / Агент / Админ | HTTP-обёртка над `search` (фильтры или Monty Code Mode). |
-| `POST` | `/api/execute` | Админ (в `DEMO_MODE` публичен только при `dry_run: true`) | HTTP-обёртка над `execute(plan, approval_id, dry_run)`. В v3-песочнице при `dry_run: true` поддерживает проверку ограничений выбранной роли (`simulate_role` — строго запрещён при `dry_run: false`). |
-| `POST` | `/api/demo/run` | Публичный в `DEMO_MODE` / Админ | 1-клик демо фиксированных сценариев (`catalog_search`, `refund_hitl_preview`, `payment_54fz_autopay`, `hybrid_batch_audit`) в автономном `dry_run` без списаний. |
+| `POST` | `/api/execute` | Админ / в `DEMO_MODE` публичный предпросмотр и исполнение в пределах фактической роли | HTTP-обёртка над `execute(plan, approval_id, dry_run)`. В v3-песочнице при `dry_run: true` поддерживает проверку ограничений выбранной роли (`200` — разрешено, `403` — ограничения роли, `400` — неизвестная роль или неверный тип). При боевом запуске `simulate_role` игнорируется. |
+| `POST` | `/api/demo/run` | Публичный в `DEMO_MODE` / Админ | 1-клик демо фиксированных сценариев (`catalog_search`, `refund_hitl_preview`, `payment_54fz_autopay`, `hybrid_batch_audit`) в автономном режиме без списаний. Аккаунт выбирается через `X-Account-Id`. |
 | `POST` | `/api/actions` | Админ / Аккаунт | HTTP-обёртка над `save_action` (создание кастомного сценария). |
 
 ### Кастомные действия и бизнес-паки

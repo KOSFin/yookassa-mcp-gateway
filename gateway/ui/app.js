@@ -1970,7 +1970,7 @@
     try {
       const resp = await apiFetch('/api/demo/run', {
         method: 'POST',
-        body: { scenario: scenarioId, account_id: state.accountId }
+        body: { scenario: scenarioId }
       });
 
       let payload;
@@ -2523,7 +2523,7 @@
       const b = describeRbacBlock(data, roleName);
       return verdictHtml('blocked', b.title, b.reason) + resultRowsHtml([
         modeRow,
-        { k: 'Роль симуляции', v: `${roleLabel(b.effRole)} <code>${escapeHtml(b.effRole)}</code>`, html: true },
+        { k: 'Роль симуляции', v: `${escapeHtml(roleLabel(b.effRole))} <code>${escapeHtml(b.effRole)}</code>`, html: true },
         { k: 'Лимит роли', v: b.limit === null || b.limit === undefined ? 'Без лимита' : (Number(b.limit) === 0 ? 'Только чтение' : formatRubFromMinor(b.limit)) },
         { k: 'Мутации в ЮKassa', v: 'Не выполнялись', tone: 'ok' }
       ]);
@@ -2567,7 +2567,7 @@
       }
       html += resultRowsHtml([
         modeRow,
-        simRole ? { k: 'Роль симуляции', v: `${roleLabel(simRole)} <code>${escapeHtml(simRole)}</code>`, html: true } : null,
+        simRole ? { k: 'Роль симуляции', v: `${escapeHtml(roleLabel(simRole))} <code>${escapeHtml(simRole)}</code>`, html: true } : null,
         { k: 'Финансовый эффект', v: amount > 0 ? formatRubFromMinor(amount) : '0 ₽ (только чтение)', tone: amount > 0 ? '' : 'ok' },
         { k: 'Чтений / мутаций', v: `${formatInt(s.read_calls_executed || 0)} / ${formatInt(s.mutations_planned || 0)}` },
         {
@@ -2614,7 +2614,7 @@
     const role = $('sb-role') ? $('sb-role').value : '';
     const extraHeaders = role ? { 'X-Agent-Role': role } : {};
     const body = { plan, dry_run: dryRun, account_id: state.accountId };
-    // simulate_role is honoured by the server only for dry_run; real execution keeps the token / demo role.
+    // Only dry-runs send simulate_role. The header also supports legacy local role restrictions.
     if (dryRun && role) body.simulate_role = role;
     const res = await apiFetch('/api/execute', {
       method: 'POST',
@@ -2807,8 +2807,14 @@
             if ($('reset-step-1')) $('reset-step-1').hidden = false;
             if ($('reset-step-2')) $('reset-step-2').hidden = true;
             if ($('wh-sim-output')) { $('wh-sim-output').hidden = true; $('wh-sim-output').textContent = ''; }
-            if ($('sandbox-search-output')) $('sandbox-search-output').hidden = true;
-            if ($('sandbox-execute-output')) $('sandbox-execute-output').hidden = true;
+            ['sandbox-search', 'sandbox-execute'].forEach((prefix) => {
+              const output = $(`${prefix}-output`);
+              if (!output) return;
+              delete output.dataset.hasResult;
+              output.hidden = true;
+              $(`${prefix}-human`).replaceChildren();
+              $(`${prefix}-pre`).replaceChildren();
+            });
             ['sandbox-search-output', 'sandbox-execute-output'].forEach((id) => {
               if ($(id)) delete $(id).dataset.hasResult;
             });
@@ -3381,9 +3387,15 @@
       out.textContent = JSON.stringify(res.data, null, 2);
       if (res.ok) {
         const matched = Number(res.data && res.data.matched_rules) || 0;
-        showToast(matched > 0
-          ? `Симуляция: ${matched} ${pluralRu(matched, ['правило', 'правила', 'правил'])} выполнено в режиме dry_run`
-          : 'Симуляция: подходящих правил нет', 'ok');
+        const executions = Array.isArray(res.data && res.data.executions) ? res.data.executions : [];
+        const failures = executions.filter((entry) => entry.status === 'error').length;
+        if (failures) {
+          showToast(`Симуляция: ошибок в правилах — ${failures} из ${matched}`, 'error');
+        } else {
+          showToast(matched > 0
+            ? `Симуляция: ${matched} ${pluralRu(matched, ['правило', 'правила', 'правил'])} выполнено в режиме dry_run`
+            : 'Симуляция: подходящих правил нет', 'ok');
+        }
         await refreshDashboard();
       } else if (res.status === 401 || res.status === 403) {
         if ($('wh-sim-auth-notice')) $('wh-sim-auth-notice').hidden = false;

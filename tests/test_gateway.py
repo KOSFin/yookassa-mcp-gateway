@@ -691,13 +691,13 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
                 redirect = await http.get(gw_url + "/ui")
                 assert redirect.status_code == 307
                 assert redirect.headers["location"] == "/"
-                # Modular v2 web cabinet: index.html + /assets/styles.css + /assets/app.js
+                # Web cabinet: shell, assets, and the scenarios catalog rendered by app.js.
                 assert "/assets/styles.css" in ui_resp.text
                 assert "/assets/app.js" in ui_resp.text
                 assert "Инструменты" in ui_resp.text
                 assert "Репетиция (Dry-Run)" in ui_resp.text
                 assert "Вебхуки" in ui_resp.text
-                assert "packs-grid" in ui_resp.text
+                assert 'id="scenarios-catalog"' in ui_resp.text
                 assert 'data-action="confirm-reset"' in ui_resp.text
                 assert 'id="overlay-form"' in ui_resp.text
                 assert 'id="create-role-form"' in ui_resp.text
@@ -705,8 +705,9 @@ def test_dashboard_ui_api_playground_and_dynamic_mock_route():
                 assert 'id="settings-drawer"' in ui_resp.text
                 assert 'id="account-login-form"' in ui_resp.text
                 assert 'id="create-agent-form"' in ui_resp.text
-                assert "не является официальным сервисом" in ui_resp.text
+                assert "не является официальным сервисом" in ui_resp.text.casefold()
                 app_js = (await http.get(gw_url + "/assets/app.js")).raise_for_status().text
+                assert "$('scenarios-catalog')" in app_js
                 assert "/webhooks/simulate" in app_js
                 assert "/api/demo/run" in app_js
 

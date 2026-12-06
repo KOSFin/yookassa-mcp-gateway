@@ -761,7 +761,8 @@ def create_gateway(
             requested_role = body.get("simulate_role") if dry_run else None
             if dry_run and requested_role is None:
                 requested_role = headers.get("x-agent-role")
-            headers.pop("x-agent-role", None)
+            if dry_run:
+                headers.pop("x-agent-role", None)
             ctx = _http_admin_context(request, acc_hint)
             simulation = None
             if requested_role is not None:

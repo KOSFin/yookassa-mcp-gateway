@@ -158,3 +158,30 @@ def test_rest_auth_status_uses_only_a_boolean(tmp_path):
                     assert password not in response.text and user not in response.text
 
     asyncio.run(check())
+
+
+def test_execute_preserves_local_role_restrictions_on_live_requests(monkeypatch, tmp_path):
+    config = GatewayConfig(
+        openapi_source=str(SPEC), rest_base_url="http://127.0.0.1:1",
+        poll_interval_secs=0, custom_actions_dir=str(tmp_path), strict_agent_auth=False,
+        demo_mode=False, admin_api_key="",
+    )
+
+    async def unexpected_tool_call(*args, **kwargs):
+        pytest.fail("A restricted role must not call a tool")
+
+    monkeypatch.setattr(ToolRegistry, "call", unexpected_tool_call)
+
+    async def check():
+        async with serve(create_gateway(config=config)) as url, httpx.AsyncClient(base_url=url) as http:
+            response = await http.post("/api/execute", headers={"X-Agent-Role": "analyst"}, json={
+                "steps": [{"id": "refund", "tool": "post_refunds", "arguments": {"body": {}}}],
+                "return": ["refund"],
+                "dry_run": False,
+                "simulate_role": "admin",
+            })
+            assert response.status_code == 422
+            assert "'analyst'" in response.json()["error"]
+            assert "simulated_role" not in response.json()
+
+    asyncio.run(check())
