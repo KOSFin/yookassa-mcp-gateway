@@ -10,11 +10,11 @@
 
 YooGate MCP работает как единая точка входа по протоколу **MCP Streamable HTTP (`/mcp`)** и объединяет три слоя инструментов в одном каталоге:
 
-1. **Официальный MCP ЮKassa (`source="upstream_mcp"`, тег `Official MCP`)** — подключается к `https://mcp.yookassa.ru/hackathon` (9 инструментов: `create_payment`, `get_payment`, `get_payments`, `create_invoice`, `get_invoice`, `create_refund`, `get_refund`, `get_refunds`, `get_receipts`; имена `get_payments_list` / `get_refunds_list` из документации хакатона резолвятся как алиасы). Имеет **приоритет** над дублирующимися операциями REST API v3.
-2. **REST API v3 ЮKassa (`source="openapi"`)** — компилируется на лету из внешней спецификации [`specs/yookassa.yaml`](../specs/yookassa.yaml) (36 операций, включая 27 дополнительных методов: двухстадийный `capture`/`cancel`, выплаты, сделки, вебхуки, настройки магазина и др.) + опциональный Dynamic OpenAPI Overlay (`_openapi_overlay.json`).
+1. **Официальный MCP ЮKassa (`source="upstream_mcp"`, тег `Official MCP`)** — подключается к `https://mcp.yookassa.ru/hackathon` (9 инструментов: `create_payment`, `get_payment`, `get_payments`, `create_invoice`, `get_invoice`, `create_refund`, `get_refund`, `get_refunds`, `get_receipts`). Имеет **приоритет** над дублирующимися операциями REST API v3. Динамическая совместимость версий MCP: шлюз автоматически поддерживает оба формата имён списков (`get_payments` / `get_payments_list`, `get_refunds` / `get_refunds_list`), поэтому сценарии работают с любой версией сервера без ручных правок.
+2. **REST API v3 ЮKassa (`source="openapi"`)** — компилируется на лету из внешней спецификации [`specs/yookassa.yaml`](../specs/yookassa.yaml) (36 операций, включая 27 дополнительных методов: двухстадийный `capture`/`cancel`, выплаты, сделки, вебхуки, настройки магазина `/me` и др.; при подключении к live REST API v3 `https://api.yookassa.ru/v3` шлюз подставляет HTTP Basic Auth из `shopId` и `SecretKey` на сервере) + опциональный Dynamic OpenAPI Overlay (`_openapi_overlay.json`).
 3. **Кастомные действия мерчанта (`source="custom"`)** — составные многошаговые сценарии, созданные агентами через `save_action(...)` или установленные из бизнес-паков (`gateway/packs.py`), изолированные по аккаунтам (`gateway/accounts.py`).
 
-В `tools/list` языковая модель всегда видит только **3 метаинструмента** (`search`, `execute`, `save_action`). На живом стенде это **1 692 токена** вместо **102 066** для 45 инструментов (98,3% экономии); офлайн-замер `scripts/benchmark_tokens.py` по статическому снимку схем даёт 1 415 вместо 93 892.
+В `tools/list` языковая модель всегда видит только **3 метаинструмента** (`search`, `execute`, `save_action`). На живом стенде это **1 692 токена** вместо **102 066** для 45 инструментов (**98,3% экономии**, 60,3×); офлайн-замер `scripts/benchmark_tokens.py` по статическому снимку схем даёт **1 415** вместо **93 892** (**98,5%**, 66,35×).
 
 ---
 
@@ -97,17 +97,17 @@ sequenceDiagram
   - `yookassa_hackathon_pro` — сценарии поверх 9 инструментов официального MCP `/hackathon` (сверка платежей и чеков 54-ФЗ, быстрый счёт с проверкой статуса, безопасный возврат);
   - `yookassa_pro` — аудит платежа (платёж + чеки + возвраты) и список `waiting_for_capture` поверх OpenAPI REST API v3;
   - `yookassa_sandbox_mcp` и `shop_starter` — наборы для песочницы и локального демо-стенда.
-- **`webhooks.py`**: правила подписки на события ЮKassa (например, `payment.waiting_for_capture`, `payment.succeeded`) с извлечением аргументов по dot-path (`object.id`) и прогоном целевого действия через `ApprovalPolicy` / `dry_run` / `execute`.
+- **`webhooks.py`**: мультиаккаунтные правила подписки на события ЮKassa (например, `payment.waiting_for_capture`, `payment.succeeded`, с изоляцией правил, симуляции и журнала доставок по `account_id`), извлечение аргументов по dot-path (`object.id`) и прогон целевого действия через `ApprovalPolicy` / `dry_run` / `execute`.
 
 ### Телеметрия, персистентность и веб-интерфейс — [gateway/metrics.py](../gateway/metrics.py), [gateway/storage.py](../gateway/storage.py), [gateway/main.py](../gateway/main.py), [gateway/ui/index.html](../gateway/ui/index.html)
 - **`GatewayMetrics`**: детерминированный расчёт байт/токенов, сэкономленных LLM-раундов и журнал событий с разбивкой по аккаунтам (`account_id`) и ролям агентов.
 - **`GatewayStorage`**: SQLite в режиме WAL (`/data/gateway.db`) для агентов (SHA-256 хэши), аккаунтов, HITL-заявок, политики, правил вебхуков, метрик и журнала аудита.
 - **HTTP и UI-маршруты (`gateway/main.py`)**:
-  - `GET /` (редирект с `/ui`) — модульный веб-кабинет (`gateway/ui/index.html` + `styles.css` + `app.js`, статика отдаётся через `/assets/*`) на дизайн-языке ЛК ЮKassa из **10 разделов**: Главная, Подтверждения HITL, Журнал, Подключение MCP, Инструменты, Сценарии, Песочница, Вебхуки, Доступ и роли, О шлюзе и OpenAPI. 1-клик демо — `POST /api/demo/run`, симулятор вебхуков — `POST /webhooks/simulate` (только администратор, все правила принудительно в `dry_run`).
-  - `GET /api/dashboard` — единый агрегированный снимок для быстрого рендера UI (статус, метрики, каталог, роли, паки, политика, `demo_mode`).
+  - `GET /` (редирект с `/ui`) — модульный веб-кабинет (`gateway/ui/index.html` + `styles.css` + `app.js`, статика отдаётся через `/assets/*` с path-traversal защитой и SVG sandbox CSP) на дизайн-языке ЛК ЮKassa из **11 разделов**: Главная (`#home`), Подтверждения HITL (`#approvals`), Журнал (`#logs`), Подключение MCP (`#connect`), Инструменты (`#tools`), Сценарии (`#scenarios`), единая split-Песочница (`#sandbox`, включая проверку RBAC через `simulate_role` строго в `dry_run`), Вебхуки (`#webhooks`), Доступ и роли (`#access`), О шлюзе и OpenAPI (`#about`) и встроенная Документация (`#docs`). 1-клик демо — `POST /api/demo/run`, симулятор вебхуков — `POST /webhooks/simulate` (только администратор, все правила принудительно в `dry_run`).
+  - `GET /api/dashboard` — единый агрегированный снимок для быстрого рендера UI (статус, метрики, каталог, роли, паки, политика, `demo_mode`, multi-account срез).
   - `GET /ready` и `GET /health` — readiness/liveness пробы (для Dokploy/Docker `HEALTHCHECK`).
   - `GET /skill` и MCP-ресурс `gateway://skill` — скачиваемый [`SKILL.md`](../skills/yookassa-mcp-gateway/SKILL.md).
-  - Управляющие маршруты (`/policy`, `/approvals`, `/agents`, `/roles`, `/packs`, `/openapi/custom`, `/webhooks/*`, `/reload`, `/admin/*`), защищённые `X-Admin-Key` и политикой `DEMO_MODE`.
+  - Управляющие маршруты (`/policy`, `/approvals`, `/agents`, `/roles`, `/packs`, `/openapi/custom`, `/webhooks/*`, `/reload`, `/admin/*`), защищённые `X-Admin-Key` и политикой `DEMO_MODE`. Полный справочник: [docs/API_REFERENCE.md](API_REFERENCE.md).
 
 ---
 
@@ -145,9 +145,13 @@ sequenceDiagram
 
 ## 4. Модель безопасности
 
-1. **Изоляция секретов ЮKassa**: учётные данные (`REST_BASIC_AUTH_*`, `REST_BEARER_TOKEN`, `UPSTREAM_MCP_TOKEN`) подставляются только на исходящих HTTP-запросах шлюза и недоступны LLM, Monty и клиентским API.
+![Контур безопасности YooGate MCP](assets/security-flow.png)
+
+1. **Изоляция секретов ЮKassa**: учётные данные (`REST_BASIC_AUTH_USER` / `REST_BASIC_AUTH_PASSWORD` (`SecretKey`), `REST_BEARER_TOKEN`, `UPSTREAM_MCP_TOKEN`) подставляются только на исходящих HTTP-запросах шлюза и недоступны LLM, Monty и клиентским API.
 2. **Хранение токенов агентов**: в SQLite и памяти хранятся только SHA-256 хэши (`_by_token_hash`), сравнение идёт по хэшу с кэшированием.
 3. **Изоляция Code Mode (`search`)**: отдельный процесс `AsyncMonty` (код ≤ 4 КиБ, CPU ≤ 250 мс, RAM ≤ 16 МиБ, вывод ≤ 16 КиБ, без сети и ФС).
 4. **Защита от SSRF и инъекций заголовков**: все REST-запросы идут строго на `REST_BASE_URL` с `follow_redirects=False`, поле `servers` из OpenAPI игнорируется, path-параметры экранируются, `BLOCKED_HEADERS` заблокированы для пользовательских аргументов.
-5. **Защита периметра (`gateway/security.py`)**: проверка `X-Admin-Key`, секрета и официальных CIDR ЮKassa для `/webhooks/yookassa`, корректное извлечение клиентского IP (`X-Forwarded-For` и `CF-Connecting-IP` от TCP-пиров из `TRUSTED_PROXIES`), rate-limiter (`RATE_LIMIT_RPM`) и безопасный режим `DEMO_MODE` для публичного стенда. Uvicorn в образе использует `--no-proxy-headers`, чтобы проверка доверия в шлюзе получала адрес TCP-пира.
+5. **Защита периметра (`gateway/security.py`)**: проверка `X-Admin-Key`, секрета и официальных CIDR ЮKassa для `/webhooks/yookassa`, корректное извлечение клиентского IP (крайний правый недоверенный хоп `X-Forwarded-For` и `CF-Connecting-IP` от TCP-пиров из `TRUSTED_PROXIES`), rate-limiter (`RATE_LIMIT_RPM`), симуляция ролей `simulate_role` строго при `dry_run: true`, path-traversal защита `GET /assets/*` + SVG sandbox CSP и безопасный режим `DEMO_MODE`. Uvicorn в образе использует `--no-proxy-headers`, чтобы проверка доверия в шлюзе получала адрес TCP-пира.
 6. **Бюджеты выполнения планов**: `MAX_STEPS = 50`, `MAX_FOREACH_ITEMS = 50`, `MAX_TOTAL_CALLS = 100`, `MAX_ACTION_DEPTH = 4`.
+
+Подробная модель угроз и инварианты — в [docs/SECURITY.md](SECURITY.md), практическое руководство по 11 разделам кабинета — в [docs/GUIDE.md](GUIDE.md).
