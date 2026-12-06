@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "amount": {
+      "type": "object",
+      "properties": {
+        "currency": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "currency",
+        "value"
+      ]
+    },
+    "description": {
+      "type": "string",
+      "maxLength": 250
+    },
+    "payment_id": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36
+    },
+    "receipt": {
+      "type": "object",
+      "properties": {
+        "customer": {
+          "type": "object",
+          "properties": {
+            "email": {
+              "type": "string",
+              "maxLength": 254
+            },
+            "full_name": {
+              "type": "string"
+            },
+            "inn": {
+              "type": "string"
+            },
+            "phone": {
+              "type": "string"
+            }
+          }
+        },
+        "internet": {
+          "type": "boolean"
+        },
+        "items": {
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "amount": {
+                "type": "object",
+                "properties": {
+                  "currency": {
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "currency",
+                  "value"
+                ]
+              },
+              "description": {
+                "type": "string"
+              },
+              "mark_code_info": {
+                "type": "object",
+                "properties": {
+                  "gs_1m": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "gs_1m"
+                ]
+              },
+              "mark_mode": {
+                "type": "string"
+              },
+              "mark_quantity": {
+                "type": "object",
+                "properties": {
+                  "denominator": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "numerator": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "denominator",
+                  "numerator"
+                ]
+              },
+              "measure": {
+                "type": "string"
+              },
+              "payment_mode": {
+                "type": "string"
+              },
+              "payment_subject": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "number"
+              },
+              "vat_code": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 12
+              }
+            },
+            "required": [
+              "amount",
+              "description",
+              "measure",
+              "payment_mode",
+              "payment_subject",
+              "quantity",
+              "vat_code"
+            ]
+          }
+        },
+        "tax_system_code": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "timezone": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 11
+        }
+      },
+      "required": [
+        "customer",
+        "internet",
+        "items",
+        "tax_system_code"
+      ]
+    }
+  },
+  "required": [
+    "amount",
+    "payment_id"
+  ]
+}

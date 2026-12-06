@@ -14,8 +14,9 @@ import yaml
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
+from fastmcp.server.middleware import Middleware
 from jsonschema.exceptions import SchemaError
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue
 from pydantic_monty import AsyncMonty
 from starlette.middleware.cors import CORSMiddleware
 from starlette.requests import Request
@@ -26,10 +27,10 @@ from gateway.actions import DEFAULT_ACCOUNT_ID, ActionStore, CustomAction
 from gateway.codemode import filter_catalog, search_catalog
 from gateway.config import GatewayConfig
 from gateway.demo import SCENARIOS, build_demo_plan
-from gateway.executor import Plan, dry_run_plan, execute_plan_with_stats
+from gateway.executor import Plan, dry_run_plan, execute_plan_with_stats, validate_plan
 from gateway.metrics import GatewayMetrics, estimate_tokens
 from gateway.packs import install_pack, list_packs
-from gateway.policy import ApprovalPolicy, ApprovalStore
+from gateway.policy import ApprovalPolicy, ApprovalStore, is_read_only_tool
 from gateway.registry import ToolRegistry
 from gateway.scopes import (
     AgentContext, AgentRegistry, ScopeDenied, check_amount_scope, check_plan_scope, tool_allowed_for_role,
@@ -60,6 +61,16 @@ ASSET_MEDIA_TYPES = {
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
 }
+
+
+class PlanValidationMiddleware(Middleware):
+    async def on_call_tool(self, context, call_next):
+        if context.message.name == "execute":
+            try:
+                validate_plan((context.message.arguments or {}).get("plan"))
+            except ValueError as exc:
+                raise ToolError(str(exc)) from None
+        return await call_next(context)
 
 
 def _read_skill_markdown() -> str:
@@ -196,7 +207,7 @@ def create_gateway(
         storage=storage,
     )
     cached_gateway_tools: list[dict[str, JsonValue]] | None = None
-    mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
+    mcp = FastMCP("REST MCP Gateway", lifespan=lifespan, middleware=[PlanValidationMiddleware()])
 
     rest_auth_configured = bool(cfg.auth_basic_user and cfg.auth_basic_password)
 
@@ -328,18 +339,20 @@ def create_gateway(
                         include_response_schema=include_response_schema,
                     )
                 }
-            role_restricted = (
-                len(ctx.policy.allowed_methods) < 5
-                or bool(ctx.policy.denied_tools)
-                or bool(ctx.policy.blocked_tags)
-                or bool(ctx.policy.allowed_tools)
-            )
-            if role_restricted and isinstance(res.get("result"), list) and len(res["result"]) == 0:
-                res["_note"] = (
-                    f"Операция не найдена или запрещена политикой роли '{ctx.role}' "
-                    f"(разрешены только методы: {', '.join(sorted(ctx.policy.allowed_methods)) or 'нет'}). "
-                    "Не повторяйте поиски запрещённых операций — выполните разрешённые шаги и сообщите пользователю об ограничении."
-                )
+            if code is None and not res["result"]:
+                account_registry = _account_registry(ctx.account_id)
+                hidden_mutations = [
+                    tool.name for tool in account_registry.search_tools(query=query, names=names, tag=tag, method=method)
+                    if tool.source != "custom" and not is_read_only_tool(tool)
+                    and not tool_allowed_for_role(tool, ctx.policy, account_registry)[0]
+                ]
+                if hidden_mutations:
+                    res["_note"] = (
+                        f"Роль '{ctx.role}' скрывает операции: {', '.join(hidden_mutations)}. "
+                        "Подключите токен support или admin с нужными правами через Authorization: Bearer <token>."
+                    )
+                else:
+                    res["_note"] = "Попробуйте короткие ключевые слова: payment, refund, invoice, receipt, get_me."
             metrics.record_search(
                 mode,
                 preview,
@@ -781,7 +794,7 @@ def create_gateway(
                 key: value for key, value in body.items()
                 if key not in {"dry_run", "approval_id", "account_id", "simulate_role"}
             }
-            plan_obj = Plan.model_validate(raw_plan)
+            plan_obj = validate_plan(raw_plan)
             approval_id = body.get("approval_id")
             if approval_id is not None and not isinstance(approval_id, str):
                 raise ValueError("approval_id must be a string")
@@ -813,7 +826,7 @@ def create_gateway(
                     "rbac_decision": {"allowed": True, "role_limit_minor": simulation.max_amount_minor},
                 })
             return JSONResponse(res)
-        except (ValidationError, ValueError) as exc:
+        except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
 
     @mcp.custom_route("/api/demo/run", methods=["POST"])
@@ -869,7 +882,7 @@ def create_gateway(
                 plan = build_demo_plan(scenario, target)
                 raw["plan"] = plan
                 report = await _run_execute(
-                    Plan.model_validate(plan), dry_run=True, agent_override=ctx,
+                    validate_plan(plan), dry_run=True, agent_override=ctx,
                     public_preview=True, offline=True,
                 )
                 raw.update(report)
@@ -1298,15 +1311,20 @@ def create_gateway(
             accounts_reg.reset()
         policy.enabled = cfg.require_approval
         policy.amount_threshold = cfg.approval_amount_threshold
-        if cfg.rest_base_url.startswith(("http://127.0.0.1", "http://localhost", "http://mock_api")):
+        mock_reset = "skipped"
+        mock_url = httpx.URL(cfg.rest_base_url)
+        if mock_url.scheme == "http" and mock_url.host in {"127.0.0.1", "localhost", "mock_api"}:
             try:
-                await http.post(f"{cfg.rest_base_url}/_demo/reset", timeout=2.0)
-            except Exception:
-                pass
+                response = await http.post(f"{cfg.rest_base_url.rstrip('/')}/_demo/reset", timeout=2.0)
+                response.raise_for_status()
+                mock_reset = "ok"
+            except (httpx.HTTPError, OSError):
+                mock_reset = "error"
         await manager.reload(force=True, include_upstream=True)
         return JSONResponse(
             {
                 "reset": True,
+                "mock_reset": mock_reset,
                 "tools": len(registry.list()),
                 "openapi_tools": len(registry.list_openapi()),
                 "upstream_mcp_tools": len(registry.list_upstream()),
@@ -1462,7 +1480,7 @@ def create_gateway(
             return JSONResponse({"approval": item.to_dict(), "result": None})
         try:
             result = await _run_execute(
-                Plan.model_validate(item.plan), approval_id=item.id,
+                validate_plan(item.plan), approval_id=item.id,
                 agent_override=AgentContext(name="admin", role="admin", account_id=item.account_id),
             )
             return JSONResponse({"approval": item.to_dict(), "result": result})
@@ -1576,9 +1594,20 @@ def create_gateway(
 
     @mcp.custom_route("/mapping", methods=["GET"])
     async def get_mapping(request: Request) -> JSONResponse:
-        acc_filter = _request_account_hint(request)
-        target_reg = registry.for_account(acc_filter) if acc_filter else registry
-        actions_by_name = {a.name: a for a in target_reg.list_actions()}
+        ctx = _http_admin_context(request, _request_account_hint(request))
+        if ctx is None:
+            try:
+                agent = agents.resolve_headers(dict(request.headers))
+            except ValueError:
+                agent = None
+            if agent is not None and agent.agent_id is not None:
+                ctx = agent
+
+        target_reg = (
+            registry.for_account(ctx.account_id, include_shared=False)
+            if ctx is not None else registry.filtered(lambda tool: tool.source != "custom")
+        )
+        actions_by_name = {action.name: action for action in target_reg.list_actions()}
         added_set = set(manager.last_diff.get("added", []))
         overlay_ids = {op["operation_id"] for op in manager.list_overlay_ops()}
         items: list[dict[str, JsonValue]] = []
@@ -1626,7 +1655,8 @@ def create_gateway(
                 "last_diff": manager.last_diff,
                 "overlay_ops": manager.list_overlay_ops(),
                 "accounts": accounts_reg.list_accounts(),
-            }
+            },
+            headers={"Cache-Control": "no-store"},
         )
 
     @mcp.custom_route("/reload", methods=["POST"])

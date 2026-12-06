@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import time
 from contextlib import contextmanager, nullcontext
 from copy import copy
@@ -17,12 +18,12 @@ from uuid import uuid4
 import httpx
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
-from pydantic import JsonValue, ValidationError
+from pydantic import JsonValue
 from referencing import Registry
 
 from gateway.actions import ACTION_NAME_RE, DEFAULT_ACCOUNT_ID, CustomAction
 from gateway.compiler import PATH_PARAMETER, Tool
-from gateway.executor import Plan, execute_plan
+from gateway.executor import Plan, execute_plan, validate_plan
 from gateway.policy import is_read_only_tool
 
 if TYPE_CHECKING:
@@ -48,6 +49,51 @@ _MCP_LIST_ALIASES = {
 }
 
 LOCAL_SCHEMAS = Registry()
+
+MAX_QUERY_CHARS = 200
+_SEARCH_SYNONYMS = {
+    "payment": ("платёж", "платеж", "оплат"),
+    "refund": ("возврат",),
+    "receipt": ("чек", "фискал", "54-фз"),
+    "invoice": ("счёт", "счет", "инвойс"),
+    "me": ("магазин", "настройк", "аккаунт"),
+    "webhook": ("вебхук", "уведомл"),
+    "deal": ("сделк",),
+    "payout": ("выплат",),
+    "cancel": ("отмен",),
+    "capture": ("подтвержд", "списан"),
+    "payment_method": ("автоплат", "карт"),
+    "list": ("список",),
+    "create": ("созда", "сделать", "оформ"),
+}
+
+
+def _search_terms(query: str) -> set[tuple[str, str]]:
+    return {
+        (token, next((term for term, roots in _SEARCH_SYNONYMS.items() if token.startswith(roots)), token))
+        for token in re.findall(r"\w+(?:-\w+)*", query.casefold())
+        if len(token) >= 2
+    }
+
+
+def _search_score(tool: Tool, terms: set[tuple[str, str]]) -> tuple[int, int, bool, bool]:
+    identity = f"{tool.name} {tool.path}".casefold()
+    prose = f"{tool.summary} {tool.description}".casefold()
+    identity_words = re.split(r"[^a-z0-9]+", identity)
+    identity_matches = {
+        token for token, alias in terms
+        if token in identity or (alias in identity_words if alias == "me" else alias in identity)
+    }
+    prose_matches = {
+        token for token, alias in terms if token in prose or (alias != "me" and alias in prose)
+    }
+    wants_list = any(alias == "list" for _, alias in terms)
+    return (
+        len(identity_matches | prose_matches),
+        len(identity_matches),
+        wants_list and is_read_only_tool(tool) and tool.name.endswith("s"),
+        tool.source == "upstream_mcp",
+    )
 
 
 def scalar(value: Any) -> str:
@@ -176,13 +222,8 @@ class DuplicateGuard:
 
 
 def _truncate_response_payload(
-    raw_bytes: bytes, max_bytes: int, response: httpx.Response | None = None, *, payload: JsonValue = None,
+    raw_bytes: bytes, max_bytes: int, *, payload: JsonValue = None,
 ) -> JsonValue:
-    if response is not None:
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = response.text
     if len(raw_bytes) <= max_bytes:
         return payload
     hint = "Ответ API превысил лимит размера — используйте параметры фильтрации/limit."
@@ -209,7 +250,7 @@ def _truncate_response_payload(
         return output
 
     # Escaping quotes, slashes and control characters can expand the preview.
-    preview = raw_bytes[: (max_bytes - 256) // 6].decode("utf-8", errors="ignore")
+    preview = raw_bytes[: max(0, (max_bytes - 256) // 6)].decode("utf-8", errors="ignore")
     return {"_truncated": True, "_hint": hint, "raw_bytes": len(raw_bytes), "preview": preview}
 
 
@@ -309,13 +350,13 @@ class ToolRegistry:
         }
         return snap
 
-    def for_account(self, account_id: str) -> "ToolRegistry":
-        """Return a shallow snapshot containing OpenAPI/upstream tools and only custom actions of `account_id`."""
+    def for_account(self, account_id: str, *, include_shared: bool = True) -> "ToolRegistry":
+        """Return a snapshot containing OpenAPI/MCP tools, account actions, and optionally shared actions."""
         snap = self.snapshot()
         snap._custom_actions = {
             k: v
             for k, v in self._custom_actions.items()
-            if v.account_id in {account_id, "*"}
+            if v.account_id == account_id or (include_shared and v.account_id == "*")
         }
         return snap
 
@@ -355,7 +396,10 @@ class ToolRegistry:
         act = self._lookup_action(name)
         if act is not None:
             return _action_as_tool(act)
-        raise ValueError(f"Unknown tool: {name}")
+        raise ValueError(
+            f"Unknown tool: {name}. Call search(query='...') first to discover exact tool names "
+            "(Official MCP tools use the 'yk_' prefix)."
+        )
 
     def register_action(self, action: CustomAction) -> Tool:
         if not ACTION_NAME_RE.fullmatch(action.name):
@@ -374,10 +418,7 @@ class ToolRegistry:
             raise ValueError("Action input_schema.properties must be an object")
         input_keys = set(props.keys())
 
-        try:
-            plan_obj = Plan.model_validate(action.plan, context={"input_keys": input_keys})
-        except ValidationError as exc:
-            raise ValueError(f"Invalid action plan: {exc}") from None
+        plan_obj = validate_plan(action.plan, context={"input_keys": input_keys})
 
         account_actions = {
             act.name: act
@@ -461,6 +502,53 @@ class ToolRegistry:
         name = self.upstream_tool_name(remote) if remote else None
         return {"covered_by_official_mcp": True, "official_mcp_tool": name} if name else {}
 
+    def search_tools(
+        self,
+        *,
+        query: str | None = None,
+        names: list[str] | None = None,
+        tag: str | None = None,
+        method: str | None = None,
+    ) -> list[Tool]:
+        if query is not None and not isinstance(query, str):
+            raise ValueError("Search query must be a string")
+        if query and len(query) > MAX_QUERY_CHARS:
+            raise ValueError(f"Search query exceeds {MAX_QUERY_CHARS} characters")
+        wanted_names = set(names) if names is not None else None
+        wanted_tag = tag.lower() if tag else None
+        wanted_method = method.upper() if method else None
+        candidates = [
+            tool for tool in self.list()
+            if (wanted_names is None or tool.name in wanted_names)
+            and (wanted_method is None or tool.method.upper() == wanted_method)
+            and (wanted_tag is None or any(wanted_tag in value.lower() for value in tool.tags))
+        ]
+        if not query:
+            return candidates
+        try:
+            pattern = re.compile(query, re.IGNORECASE)
+        except re.error:
+            pattern = re.compile(re.escape(query), re.IGNORECASE)
+        matches = [
+            tool for tool in candidates
+            if pattern.search(tool.name)
+            or pattern.search(
+                f"{tool.name} {tool.method} {tool.path} {' '.join(tool.tags)} "
+                f"{tool.summary} {tool.description}"
+            )
+            or (
+                (official_name := self.official_mcp_coverage(tool).get("official_mcp_tool"))
+                and pattern.search(str(official_name))
+            )
+        ]
+        if matches or len(query.split()) < 2 or any(char in query for char in r"\.^$*+?{}[]|()"):
+            return matches
+
+        terms = _search_terms(query)
+        scored = [(_search_score(tool, terms), tool) for tool in candidates]
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return [tool for score, tool in scored if score[0]]
+
     def catalog_summary(self) -> list[dict[str, Any]]:
         return [
             {
@@ -513,7 +601,7 @@ class ToolRegistry:
         action = self._lookup_action(name)
         if action is not None:
             input_keys = set((action.input_schema.get("properties") or {}).keys())
-            plan_obj = Plan.model_validate(action.plan, context={"input_keys": input_keys})
+            plan_obj = validate_plan(action.plan, context={"input_keys": input_keys})
             return await execute_plan(
                 plan_obj,
                 self if action.account_id == "*" else self.for_account(action.account_id),
@@ -566,6 +654,7 @@ class ToolRegistry:
 
         # Default headers (e.g. Authorization) are applied last so tool arguments cannot override them.
         headers.update(self._default_headers)
+        headers["Accept-Encoding"] = "identity"
 
         is_mutating = tool.method in MUTATING_METHODS
 
@@ -576,11 +665,12 @@ class ToolRegistry:
                 options = {"content": b"null", "headers": {**headers, "Content-Type": "application/json"}}
             else:
                 options = {"json": arguments["body"], "headers": headers}
-        elif headers:
+        else:
             options = {"headers": headers}
 
         can_retry = tool.method in SAFE_RETRY_METHODS
         max_attempts = 1 + (len(_GET_RETRY_DELAYS) if can_retry else 0)
+        read_limit = self.max_response_bytes + 1
         response: httpx.Response | None = None
 
         reservation = (
@@ -590,9 +680,29 @@ class ToolRegistry:
         with reservation as record:
             for attempt in range(max_attempts):
                 try:
-                    response = await self.http.request(
+                    async with self.http.stream(
                         tool.method, self.base_url + path, params=query, follow_redirects=False, **options
-                    )
+                    ) as upstream:
+                        retry_status = (
+                            can_retry and upstream.status_code in RETRYABLE_STATUSES and attempt < max_attempts - 1
+                        )
+                        if not retry_status:
+                            body = bytearray()
+                            if upstream.is_stream_consumed:
+                                body.extend(upstream.content[:read_limit])
+                            else:
+                                # Identity encoding keeps a wire chunk from expanding before the byte cap.
+                                if upstream.headers.get("content-encoding", "identity").lower() != "identity":
+                                    raise ValueError("REST API returned an unsupported content encoding")
+                                async for chunk in upstream.aiter_raw():
+                                    body.extend(chunk[:read_limit - len(body)])
+                                    if len(body) == read_limit:
+                                        break
+                            response = httpx.Response(
+                                upstream.status_code, request=upstream.request,
+                                default_encoding=upstream.encoding or "utf-8",
+                                content=bytes(body),
+                            )
                 except (httpx.ConnectError, httpx.ReadTimeout) as exc:
                     if can_retry and attempt < max_attempts - 1:
                         await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
@@ -603,7 +713,7 @@ class ToolRegistry:
                 except httpx.RequestError:
                     raise ValueError("REST API request failed — проверьте доступность REST_BASE_URL.") from None
 
-                if can_retry and response.status_code in RETRYABLE_STATUSES and attempt < max_attempts - 1:
+                if retry_status:
                     await asyncio.sleep(_GET_RETRY_DELAYS[attempt])
                     continue
                 break
@@ -617,7 +727,7 @@ class ToolRegistry:
             if not response.content:
                 parsed: JsonValue = None
             elif len(response.content) > self.max_response_bytes:
-                parsed = _truncate_response_payload(response.content, self.max_response_bytes, response)
+                parsed = _truncate_response_payload(response.content, self.max_response_bytes)
             else:
                 try:
                     parsed = response.json()

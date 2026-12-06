@@ -7,7 +7,7 @@ import re
 from typing import Callable, TYPE_CHECKING, Annotated, Any, Iterator, Literal
 
 from jsonschema import Draft202012Validator
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, ValidationInfo, field_validator, model_validator
 
 if TYPE_CHECKING:
     from gateway.policy import ApprovalPolicy
@@ -197,6 +197,20 @@ class Plan(BaseModel):
         if len(set(self.return_steps)) != len(self.return_steps) or set(self.return_steps) - completed:
             raise ValueError("return must contain unique ids of steps in the plan")
         return self
+
+
+def validate_plan(raw_plan: Any, *, context: dict[str, Any] | None = None) -> Plan:
+    try:
+        return Plan.model_validate(raw_plan, context=context)
+    except ValidationError as exc:
+        details = "; ".join(
+            f"{'.'.join(map(str, error['loc'])) or 'plan'}: {error['msg']}"
+            for error in exc.errors(include_url=False, include_input=False, include_context=False)
+        )
+        raise ValueError(
+            f"Plan validation error: {details}. Required format: "
+            '{"steps": [{"id": "s1", "tool": "...", "arguments": {}}], "return": ["s1"]}'
+        ) from None
 
 
 def _traverse(root: JsonValue, segments: list[str]) -> Any:

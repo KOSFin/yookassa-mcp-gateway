@@ -96,10 +96,9 @@ def test_live_metrics_and_mapping_endpoints():
                 assert len(m["events"]) == 3
 
                 mapping = (await http.get(gw_url + "/mapping")).raise_for_status().json()
-                assert mapping["count"] == 8
+                assert mapping["count"] == 7
                 custom_items = [item for item in mapping["items"] if item["source"] == "custom"]
-                assert [item["name"] for item in custom_items] == ["quick_receipt"]
-                assert "plan" in custom_items[0]
+                assert custom_items == []
 
                 # Trigger new route on mock API and reload -> check is_new flag
                 (await http.post(api_url + "/_demo/enable-extra-routes")).raise_for_status()

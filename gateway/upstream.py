@@ -95,13 +95,17 @@ class UpstreamMCPBridge:
 
     async def call_tool(self, remote_name: str, arguments: dict[str, JsonValue]) -> JsonValue:
         """Invoke a tool on the upstream MCP server and return JSON-compatible data."""
+        hint = (
+            "Inspect exact input schema via search(names=[...], include_schemas=True); "
+            "do not blindly retry mutating operations."
+        )
         try:
             async with self._session() as client:
                 result = await client.call_tool(remote_name, arguments, raise_on_error=False)
         except Exception as exc:
             # The outcome of a mutation may be unknown after a transport failure.
             # Reconnect on the next call without replaying this request.
-            raise ValueError(f"Upstream MCP request failed ({type(exc).__name__})") from None
+            raise ValueError(f"Upstream MCP request failed ({type(exc).__name__}). {hint}") from None
 
         text_parts = [
             block.text for block in result.content if hasattr(block, "text") and isinstance(block.text, str)
@@ -110,7 +114,7 @@ class UpstreamMCPBridge:
 
         if result.is_error:
             msg = joined_text or "Unknown tool error"
-            raise ValueError(f"Upstream MCP error: {msg}")
+            raise ValueError(f"Upstream MCP error: {msg}. {hint}")
 
         if result.structured_content is not None:
             return result.structured_content

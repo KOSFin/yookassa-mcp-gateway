@@ -17,7 +17,7 @@ description: Инструкция для ИИ-ассистентов по раб
 
 ## 1. Подключение и приоритет источников
 
-- **Публичный стенд хакатона:** `https://yookassa.ruka.me/mcp` (локально: `http://127.0.0.1:8000/mcp`), транспорт: `streamable-http`, заголовок `Authorization: Bearer <YOUR_MCP_TOKEN>`.
+- **Публичный стенд хакатона:** `https://yookassa.ruka.me/mcp` (локально: `http://127.0.0.1:8000/mcp`), транспорт: `streamable-http`, заголовок `Authorization: Bearer <YOUR_MCP_TOKEN>`. На публичном стенде гостевое чтение (роль `analyst`, только read-only операции) работает и без Bearer-токена; для создания платежей и возвратов нужен токен `support` или `admin`.
 - **Официальный upstream MCP ЮKassa:** `https://mcp.yookassa.ru/hackathon` (`source: "upstream_mcp"`, тег `Official MCP`).
 - **Обновление каталога на лету:** если шлюз обновил OpenAPI или подключил новый Overlay-эндпоинт, новые операции сразу появятся в `search()` без перезапуска клиента.
 
@@ -71,7 +71,7 @@ description: Инструкция для ИИ-ассистентов по раб
   ```json
   {"names": ["create_payment", "get_receipts"], "include_schemas": true}
   ```
-- Для тяжёлых OpenAPI-схем (например, `post_payments` > 16 КиБ) добавляй `"compact": true`:
+- Для тяжёлых OpenAPI-схем (например, `post_payments` ≈ 73 КиБ — больше лимита ответа `search` в 16 КиБ) добавляй `"compact": true`:
   ```json
   {"names": ["post_payments_payment_id_capture"], "include_schemas": true, "compact": true}
   ```
@@ -114,7 +114,7 @@ description: Инструкция для ИИ-ассистентов по раб
 
 ### Правила составления планов
 
-- У инструментов **Official MCP** аргументы передаются на верхнем уровне (например, `{"amount": {"value": "1490.00", "currency": "RUB"}, "receipt": {...}}`).
+- У инструментов **Official MCP** аргументы передаются на верхнем уровне (например, `{"amount": {"value": "490.00", "currency": "RUB"}, "receipt": {...}}`).
 - У операций **OpenAPI REST v3** тело запроса передаётся внутри `arguments.body` (если в `input_schema` есть свойство `body`).
 - Заголовок `Idempotence-Key` для REST-операций шлюз подставляет **автоматически** (UUID v4).
 - В `return` указывай только нужные для итогового ответа `id` шагов — промежуточные данные останутся на сервере и не потратят контекст.
@@ -151,12 +151,12 @@ description: Инструкция для ИИ-ассистентов по раб
         "id": "pay",
         "tool": "create_payment",
         "arguments": {
-          "amount": {"value": "1490.00", "currency": "RUB"},
+          "amount": {"value": "490.00", "currency": "RUB"},
           "capture": true,
           "save_payment_method": true,
           "confirmation": {
             "type": "redirect",
-            "return_url": "https://yookassa.ruka.me/ui"
+            "return_url": "https://yookassa.ruka.me/"
           },
           "description": "Подписка YooGate Pro (1 мес.)",
           "receipt": {
@@ -164,9 +164,9 @@ description: Инструкция для ИИ-ассистентов по раб
             "items": [
               {
                 "description": "Подписка YooGate Pro",
-                "amount": {"value": "1490.00", "currency": "RUB"},
+                "amount": {"value": "490.00", "currency": "RUB"},
                 "vat_code": 1,
-                "quantity": "1.00",
+                "quantity": 1,
                 "payment_mode": "full_payment",
                 "payment_subject": "service"
               }
@@ -180,7 +180,7 @@ description: Инструкция для ИИ-ассистентов по раб
 }
 ```
 
-> Для последующего **автоплатежа** после успешной оплаты передай в `create_payment` сохранённый `payment_method_id` из `get_payment` (без `confirmation`).
+> Сумма 490 ₽ в примере проходит и под лимит роли `support` (≤ 500 ₽), и ниже порога HITL на стенде (1 000 ₽). Для последующего **автоплатежа** после успешной оплаты передай в `create_payment` сохранённый `payment_method_id` из `get_payment` (без `confirmation`).
 
 ### Пример В: Пакетная обработка (`for_each` + `$item`) и условный шаг (`when`)
 

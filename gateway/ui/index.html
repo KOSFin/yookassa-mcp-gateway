@@ -1051,8 +1051,8 @@
                   <tbody>
                     <tr><td>Описаний в контексте модели</td><td>45 схем, ~102 тыс. токенов на каждый запрос</td><td>3 инструмента, ~1,7 тыс. токенов</td></tr>
                     <tr><td>Ключи магазина</td><td>Передаются в конфиг клиента</td><td>Остаются только на сервере</td></tr>
-                    <tr><td>Возвраты и крупные суммы</td><td>Выполняются сразу</td><td>Ждут подтверждения оператора (HITL)</td></tr>
-                    <tr><td>Права агента</td><td>Полный доступ ключа</td><td>Роль, лимит суммы и список инструментов</td></tr>
+                    <tr><td>Возвраты и крупные суммы</td><td>По правилам агента-клиента</td><td>Ждут подтверждения оператора (HITL)</td></tr>
+                    <tr><td>Права агента</td><td>Определяются токеном MCP</td><td>Роль, лимит суммы и список инструментов</td></tr>
                   </tbody>
                 </table>
                 <p>Агент сначала ищет нужную операцию через <code>search</code>, затем отправляет декларативный план в <code>execute</code>. Шлюз проверяет права и суммы, при необходимости ставит план в очередь подтверждений и только после этого вызывает ЮKassa.</p>
@@ -1117,7 +1117,7 @@
                     <tr><td><code>yk_get_receipts</code></td><td><code>get_receipts</code></td></tr>
                   </tbody>
                 </table>
-                <p>Ещё <strong>27 методов</strong> доступны только через REST: <code>capture</code> и <code>cancel</code> платежа, сохранённые способы оплаты, чеки, сделки, выплаты, СБП-банки, персональные данные, вебхуки, <code>GET /me</code> и платёжные ссылки.</p>
+                <p>Ещё <strong>27 методов</strong> доступны только через REST: <code>capture</code> и <code>cancel</code> платежа, сохранённые способы оплаты, создание отдельного чека (<code>post_receipts</code>), сделки, выплаты, СБП-банки, персональные данные, вебхуки, <code>GET /me</code> и платёжные ссылки.</p>
                 <div class="docs-callout">
                   <strong>Автоматическая совместимость с разными версиями MCP-сервера</strong>
                   <p>Списки платежей и возвратов могут публиковаться как <code>yk_get_payments</code> / <code>yk_get_refunds</code> или с суффиксом <code>*_list</code>. Шлюз сам подбирает имя, которое отдаёт подключённый MCP-сервер; в каталоге REST им соответствуют <code>get_payments</code> и <code>get_refunds</code>.</p>
@@ -1157,7 +1157,7 @@
 
               <section class="docs-section" id="doc-webhooks" data-doc-section>
                 <h2>Входящие вебхуки ЮKassa</h2>
-                <p>ЮKassa присылает HTTP-уведомления о событиях (<code>payment.succeeded</code>, <code>refund.succeeded</code> и др.). Шлюз проверяет, что запрос пришёл из сетей ЮKassa (CIDR) и, при настройке, сверяет подпись, а затем запускает подходящее правило.</p>
+                <p>ЮKassa присылает HTTP-уведомления о событиях (<code>payment.succeeded</code>, <code>refund.succeeded</code> и др.). Шлюз проверяет, что запрос пришёл из сетей ЮKassa (CIDR) и при настройке сверяет секрет <code>WEBHOOK_SECRET</code>, а затем запускает подходящее правило.</p>
                 <ol class="docs-steps">
                   <li>Откройте раздел <a href="#webhooks" data-nav="webhooks" class="text-link">Вебхуки</a> и скопируйте адрес <code>…/webhooks/yookassa</code>.</li>
                   <li>В ЛК ЮKassa перейдите в «Интеграция» → «HTTP-уведомления» и вставьте адрес.</li>
@@ -1346,7 +1346,7 @@
       </div>
 
       <div class="drawer-section">
-        <h3 class="drawer-section-title">Магазин / аккаунт</h3>
+        <h3 class="drawer-section-title">Рабочее пространство (аккаунт)</h3>
         <p class="muted-meta">Переключение изолированного рабочего пространства сценариев и метрик.</p>
         <form id="account-login-form" class="inline-row">
           <input type="text" id="account-login-nick" class="input" placeholder="shop_1551443" />
@@ -1596,9 +1596,9 @@
   "type": "notification",
   "event": "payment.succeeded",
   "object": {
-    "id": "2d9f8a10-000f-5000-a000-1890demo0001",
+    "id": "2d9f8a10-000f-5000-a000-1890de000001",
     "status": "succeeded",
-    "amount": { "value": "1490.00", "currency": "RUB" }
+    "amount": { "value": "490.00", "currency": "RUB" }
   }
 }</textarea>
       </div>

@@ -1,16 +1,14 @@
 """Catalog discovery via server-side regex/filtering and Monty Code Mode."""
 
 import json
-import re
 from typing import Any
 
 from pydantic import JsonValue, TypeAdapter
 from pydantic_monty import AsyncMonty, MontyError, MontyRuntimeError, MontySyntaxError
 
-from gateway.registry import ToolRegistry
+from gateway.registry import MAX_QUERY_CHARS, ToolRegistry
 
 MAX_CODE_BYTES = 4096
-MAX_QUERY_CHARS = 200
 MAX_RESULT_BYTES = 16_384
 JSON_VALUE = TypeAdapter(JsonValue)
 
@@ -96,36 +94,9 @@ def filter_catalog(
     include_response_schema: bool = False,
 ) -> list[dict[str, JsonValue]]:
     """Filter catalog tools using server-side regex and metadata filters."""
-    pattern: re.Pattern[str] | None = None
-    if query is not None and query != "":
-        if len(query) > MAX_QUERY_CHARS:
-            raise ValueError(f"Search query exceeds {MAX_QUERY_CHARS} characters")
-        try:
-            pattern = re.compile(query, re.IGNORECASE)
-        except re.error:
-            pattern = re.compile(re.escape(query), re.IGNORECASE)
-
-    wanted_names = set(names) if names is not None else None
-    wanted_tag = tag.lower() if tag is not None and tag != "" else None
-    wanted_method = method.upper() if method is not None and method != "" else None
-
     matches: list[dict[str, JsonValue]] = []
-    for tool in registry.list():
-        if wanted_names is not None and tool.name not in wanted_names:
-            continue
-        if wanted_method is not None and tool.method.upper() != wanted_method:
-            continue
-        if wanted_tag is not None and not any(
-            t.lower() == wanted_tag or wanted_tag in t.lower() for t in tool.tags
-        ):
-            continue
+    for tool in registry.search_tools(query=query, names=names, tag=tag, method=method):
         coverage = registry.official_mcp_coverage(tool)
-        if pattern is not None:
-            haystack = f"{tool.name} {tool.method} {tool.path} {' '.join(tool.tags)} {tool.description}"
-            official_name = coverage.get("official_mcp_tool")
-            if not (pattern.search(haystack) or (official_name and pattern.search(str(official_name)))):
-                continue
-
         entry: dict[str, JsonValue] = {
             "name": tool.name,
             "method": tool.method,

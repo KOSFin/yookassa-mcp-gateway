@@ -65,8 +65,16 @@ def build_demo_plan(scenario: str, registry: ToolRegistry) -> dict[str, Any]:
             if isinstance(properties, dict) and required_fields <= properties.keys():
                 official_body = {key: value for key, value in deepcopy(body).items() if key in properties}
                 validator = Draft202012Validator(schema)
-                if "receipt" in official_body and not validator.is_valid(official_body):
-                    official_body["receipt"]["items"][0]["quantity"] = "1.00"
+                if "receipt" in official_body:
+                    receipt = official_body["receipt"]
+                    if refund:
+                        receipt.update(internet=True, tax_system_code=1)
+                        receipt["items"][0]["measure"] = "piece"
+                    for error in validator.iter_errors(official_body):
+                        if (list(error.absolute_path) == ["receipt", "items", 0, "quantity"]
+                                and error.validator == "type" and error.validator_value == "string"):
+                            receipt["items"][0]["quantity"] = "1.00"
+                            break
                 if validator.is_valid(official_body):
                     tool_name, arguments = official, official_body
         steps = [{"id": step_id, "tool": tool_name, "arguments": arguments}]

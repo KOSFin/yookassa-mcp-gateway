@@ -585,8 +585,8 @@ def test_actionable_errors_duplicate_guard_get_retry_and_response_truncation():
             # Large list response truncated safely under budget
             huge = await registry.call("list_huge", {})
             assert huge["_truncated"] is True
-            assert huge["total_items"] == 800
-            assert 0 < len(huge["items"]) < 800
+            assert huge["raw_bytes"] == registry.max_response_bytes + 1
+            assert huge["preview"].startswith('[{"id":"item-0"')
 
             # Duplicate mutation guard blocks accidental identical retry without explicit Idempotence-Key
             first = await registry.call("create_payment", {"body": {"amount": 2500}})

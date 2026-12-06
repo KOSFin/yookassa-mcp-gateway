@@ -1753,10 +1753,10 @@
         const hmacOn = Boolean(state.authStatus.webhook_secret_enabled);
         secEl.innerHTML = `
           <span class="sec-item"><span class="status-dot ${cidrOn ? 'status-dot--ok' : 'status-dot--off'}"></span>CIDR ЮKassa: ${cidrOn ? 'включена' : 'не ограничена'}</span>
-          <span class="sec-item"><span class="status-dot ${hmacOn ? 'status-dot--ok' : 'status-dot--off'}"></span>HMAC-подпись: ${hmacOn ? 'настроена' : 'не задана'}</span>
+          <span class="sec-item"><span class="status-dot ${hmacOn ? 'status-dot--ok' : 'status-dot--off'}"></span>Секрет вебхука (<code>WEBHOOK_SECRET</code>): ${hmacOn ? 'настроен' : 'не задан'}</span>
         `;
       } else {
-        secEl.innerHTML = '<span class="sec-item"><span class="status-dot status-dot--ok"></span>Проверка источника: CIDR ЮKassa + HMAC по политике шлюза</span>';
+        secEl.innerHTML = '<span class="sec-item"><span class="status-dot status-dot--ok"></span>Проверка источника: CIDR ЮKassa + секрет</span>';
       }
     }
 
