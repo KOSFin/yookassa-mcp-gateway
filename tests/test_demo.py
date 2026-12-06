@@ -57,6 +57,36 @@ def test_demo_plan_rejects_unknown_scenario_and_ignores_invalid_properties():
     asyncio.run(check())
 
 
+def test_refund_demo_prefers_official_mcp_when_its_schema_omits_receipt():
+    openapi = compile_openapi(yaml.safe_load(SPEC.read_text())).tools
+    official = next(tool for tool in OFFICIAL_YOOKASSA_MCP_TOOLS if tool["name"] == "create_refund")
+    schema = {
+        **official["inputSchema"],
+        "properties": {
+            name: official["inputSchema"]["properties"][name] for name in ("payment_id", "amount")
+        },
+        "additionalProperties": False,
+    }
+    refund = replace(
+        openapi[0], name="yk_create_refund", method="MCP", source="upstream_mcp", input_schema=schema,
+    )
+
+    async def check():
+        async with httpx.AsyncClient() as http:
+            registry = ToolRegistry("http://unused.invalid", http)
+            registry.replace(openapi)
+            registry.replace_upstream((refund,), {"yk_create_refund": "create_refund"}, None)
+            assert build_demo_plan("refund_hitl_preview", registry)["steps"] == [{
+                "id": "refund", "tool": "yk_create_refund",
+                "arguments": {
+                    "amount": {"value": "2500.00", "currency": "RUB"},
+                    "payment_id": "00000000-0000-4000-8000-000000000000",
+                },
+            }]
+
+    asyncio.run(check())
+
+
 def test_demo_uses_default_account_or_bearer_binding(tmp_path):
     config = GatewayConfig(
         openapi_source=str(SPEC), rest_base_url="http://127.0.0.1:1", demo_mode=True,
@@ -238,6 +268,13 @@ def test_assets_are_constrained_to_public_ui_files(monkeypatch, tmp_path):
     (ui / "secret.py").touch()
     (ui / ".hidden.css").touch()
     (ui / "directory.css").mkdir()
+    media = ui / "media"
+    media.mkdir()
+    media_types = {"gif": "image/gif", "webp": "image/webp", "webm": "video/webm", "mp4": "video/mp4"}
+    for extension in media_types:
+        (media / f"clip.{extension}").write_bytes(b"test media")
+    (media / "linked.gif").symlink_to(media / "clip.gif")
+    (ui / "linked-media").symlink_to(media, target_is_directory=True)
     (tmp_path / "outside.css").touch()
     (ui / "external.css").symlink_to(tmp_path / "outside.css")
     (ui / "hidden.css").symlink_to(ui / ".hidden.css")
@@ -257,7 +294,13 @@ def test_assets_are_constrained_to_public_ui_files(monkeypatch, tmp_path):
             svg = (await http.get(url + "/assets/logo.svg")).raise_for_status()
             assert svg.headers["content-type"].split(";", 1)[0] == "image/svg+xml"
             assert svg.headers["content-security-policy"] == "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+            for extension, media_type in media_types.items():
+                response = (await http.get(url + f"/assets/media/clip.{extension}")).raise_for_status()
+                assert response.content == b"test media"
+                assert response.headers["content-type"] == media_type
+                assert response.headers["x-content-type-options"] == "nosniff"
             for path in (
+                "media/%2e%2e/styles.css", "media/linked.gif", "linked-media/clip.gif",
                 "../main.py", "..%2fconfig.py", "secret.py", ".hidden.css",
                 "directory.css", "external.css", "hidden.css",
             ):

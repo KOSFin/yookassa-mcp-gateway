@@ -537,7 +537,8 @@ async def _dry_run_inner(
     prefix: str = "",
     _depth: int = 0,
 ) -> dict[str, JsonValue]:
-    from gateway.policy import RISKY_NAME_PATTERN, _extract_amount_minor_units, is_read_only_tool
+    from gateway.policy import RISKY_NAME_PATTERN, _extract_amount_minor_units, format_rub, is_read_only_tool
+    from gateway.scopes import ScopeDenied
 
     if _depth > MAX_ACTION_DEPTH:
         raise ValueError(f"Custom action nesting exceeded maximum depth ({MAX_ACTION_DEPTH})")
@@ -664,7 +665,7 @@ async def _dry_run_inner(
             counters["total_amount_minor"] += amount_minor
             if amount_minor >= amount_threshold:
                 risk_reasons.append(
-                    f"Крупная сумма операции ({amount_minor} коп. ≥ порога {amount_threshold} коп.)"
+                    f"Крупная сумма операции ({format_rub(amount_minor)} ≥ порога {format_rub(amount_threshold)})"
                 )
 
         mutation = {
@@ -735,6 +736,8 @@ async def _dry_run_inner(
                     if not isinstance(arguments, dict):
                         raise ValueError("Resolved arguments must be an object")
                     batch_res.append(await run_one(step, item_label, deps, arguments))
+                except ScopeDenied:
+                    raise
                 except ValueError as exc:
                     if effective_on_error == "continue":
                         batch_res.append({"error": str(exc)})
@@ -747,6 +750,8 @@ async def _dry_run_inner(
                 if not isinstance(arguments, dict):
                     raise ValueError("Resolved arguments must be an object")
                 results[step.id] = await run_one(step, step_label, deps, arguments)
+            except ScopeDenied:
+                raise
             except ValueError as exc:
                 if effective_on_error == "continue":
                     results[step.id] = {"error": str(exc)}

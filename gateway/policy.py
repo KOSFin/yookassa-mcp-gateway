@@ -47,6 +47,14 @@ def canonical_plan_hash(plan_dict: dict[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+def format_rub(amount_minor: int) -> str:
+    rubles, kopecks = divmod(abs(amount_minor), 100)
+    sign = "-" if amount_minor < 0 else ""
+    whole = f"{rubles:,}".replace(",", " ")
+    fraction = f",{kopecks:02d}" if kopecks else ""
+    return f"{sign}{whole}{fraction} ₽"
+
+
 def _amount_arguments(arguments: dict[str, Any]) -> list[Any]:
     body = arguments.get("body")
     values = [arguments["amount"]] if "amount" in arguments else []
@@ -114,7 +122,7 @@ class ApprovalPolicy:
             return
         amount = _extract_amount_minor_units(arguments)
         if amount is not None and amount >= self.amount_threshold:
-            raise ValueError(f"Сумма {amount} коп. требует подтверждения оператором")
+            raise ValueError(f"Сумма {format_rub(amount)} требует подтверждения оператором")
         if _has_invalid_amount(arguments):
             raise ValueError("Не удалось проверить сумму операции без подтверждения оператором")
 
@@ -162,7 +170,7 @@ class ApprovalPolicy:
                 if amount_minor is not None and amount_minor >= self.amount_threshold:
                     findings.append(RiskFinding(
                         step_label, step.tool,
-                        f"Крупная сумма операции ({amount_minor} коп. ≥ порога {self.amount_threshold} коп.)",
+                        f"Крупная сумма операции ({format_rub(amount_minor)} ≥ порога {format_rub(self.amount_threshold)})",
                     ))
                 elif _amount_is_dynamic(step.arguments):
                     findings.append(RiskFinding(
