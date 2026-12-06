@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const VIEWS = ['home', 'connect', 'approvals', 'scenarios', 'tools', 'access', 'sandbox', 'webhooks', 'logs', 'about'];
+  const VIEWS = ['home', 'connect', 'approvals', 'scenarios', 'tools', 'access', 'sandbox', 'webhooks', 'logs', 'about', 'docs'];
   const VIEW_TO_GROUP = {
     home: 'operations',
     approvals: 'operations',
@@ -12,13 +12,18 @@
     sandbox: 'integration',
     webhooks: 'integration',
     access: 'settings',
-    about: 'settings'
+    about: 'settings',
+    docs: null
   };
   const DEFAULT_ORIGIN = 'https://yookassa.ruka.me';
   const POLL_INTERVAL_MS = 10000;
   const ADMIN_KEY_STORAGE = 'yoogate_admin_key';
   const SIDEBAR_COLLAPSED_KEY = 'yoogate_sidebar_collapsed';
-  const DRAWER_IDS = ['detail-drawer', 'settings-drawer', 'help-drawer'];
+  const DRAWER_IDS = [
+    'detail-drawer', 'settings-drawer', 'help-drawer', 'policy-drawer', 'scenario-drawer',
+    'webhook-rule-drawer', 'webhook-sim-drawer', 'agent-drawer', 'role-drawer'
+  ];
+  const COPY_FEEDBACK_MS = 1800;
 
   const TIPS = {
     HITL: {
@@ -91,6 +96,14 @@
     toolsFilter: 'all',
     toolsQuery: '',
     showMockPacks: false,
+    scenariosFilter: 'all',
+    scenariosQuery: '',
+    accessTab: 'agents',
+    webhooksTab: 'rules',
+    sandboxMode: 'execute',
+    sandboxResultTab: 'human',
+    sandboxRoleInitialized: false,
+    docsMediaLoaded: false,
     sandboxSearchMode: 'filter',
     selectedRoleTools: new Set(),
     activeDrawerId: null,
@@ -163,13 +176,23 @@
    * Blank / whitespace input is NEVER coerced to 0: it is either null (allowEmpty) or an error.
    */
   function parseRubInput(rawValue, { allowEmpty = false } = {}) {
-    const raw = String(rawValue ?? '').trim().replace(',', '.');
+    const raw = String(rawValue ?? '').replace(/[\s\u00A0₽]/g, '').replace(',', '.');
     if (raw === '') {
       return allowEmpty ? { ok: true, minor: null } : { ok: false, error: 'Укажите сумму в рублях' };
     }
+    if (/^-/.test(raw)) {
+      return { ok: false, error: 'Сумма не может быть отрицательной' };
+    }
+    if (!/^\d+(\.\d*)?$/.test(raw)) {
+      return { ok: false, error: 'Введите сумму цифрами, например 1000 или 999,50' };
+    }
+    const fraction = raw.split('.')[1] || '';
+    if (fraction.length > 2) {
+      return { ok: false, error: 'Не больше двух знаков после запятой (копейки)' };
+    }
     const val = Number(raw);
-    if (!Number.isFinite(val) || val < 0) {
-      return { ok: false, error: 'Сумма должна быть неотрицательным числом' };
+    if (!Number.isFinite(val)) {
+      return { ok: false, error: 'Сумма должна быть числом' };
     }
     return { ok: true, minor: Math.round(val * 100) };
   }
@@ -179,20 +202,35 @@
     const parsed = parseRubInput(input.value, opts);
     input.setCustomValidity(parsed.ok ? '' : parsed.error);
     input.setAttribute('aria-invalid', parsed.ok ? 'false' : 'true');
+    const errEl = input.id ? document.getElementById(`${input.id.replace(/-rub$/, '')}-error`) || document.getElementById(`${input.id}-error`) : null;
+    if (errEl) {
+      errEl.textContent = parsed.ok ? '' : parsed.error;
+      errEl.hidden = parsed.ok;
+    }
     if (!parsed.ok) {
-      input.reportValidity();
       input.focus();
-      showToast(parsed.error, 'error');
+      if (!errEl) showToast(parsed.error, 'error');
     }
     return parsed;
   }
 
   /** Typographic polish for server-provided trace / risk strings. */
   function prettyText(value) {
-    return String(value ?? '')
+    return humanizeKopecks(String(value ?? ''))
       .replace(/\s*->\s*/g, ' → ')
       .replace(/>=/g, '≥')
       .replace(/<=/g, '≤');
+  }
+
+  /** Server risk flags may still say "250000 коп.": show them as "2 500 ₽". */
+  function humanizeKopecks(text) {
+    return String(text ?? '')
+      // "до 50 000 коп. (500 ₽)" → "до 500 ₽": drop the kopeck figure when rubles are already given.
+      .replace(/(\d(?:[\d \u00A0]*\d)?)\s*коп\.?\s*\(([^)]*₽)\)/g, '$2')
+      .replace(/(\d(?:[\d \u00A0]*\d)?)\s*коп\.?/g, (match, digits) => {
+        const minor = Number(String(digits).replace(/[ \u00A0]/g, ''));
+        return Number.isFinite(minor) ? formatRubFromMinor(minor) : match;
+      });
   }
 
   /** Normalise lowercase brand mentions in upstream MCP descriptions. */
@@ -250,24 +288,81 @@
     }, 3400);
   }
 
-  async function copyText(text, successMsg = 'Скопировано в буфер обмена') {
+  /** Wrap a copy button label so "Скопировать" and "✓ Скопировано" share one grid cell (no layout jump). */
+  function prepareCopyButton(btn) {
+    if (!btn || btn.dataset.copyReady === '1') return;
+    const label = btn.textContent.trim() || 'Скопировать';
+    btn.innerHTML = `<span class="copy-label">${escapeHtml(label)}</span><span class="copy-done" aria-hidden="true">✓ Скопировано</span>`;
+    btn.dataset.copyReady = '1';
+  }
+
+  function flashCopied(btn) {
+    if (!btn) return;
+    prepareCopyButton(btn);
+    if (btn._copyTimer) clearTimeout(btn._copyTimer);
+    btn.classList.add('is-copied');
+    btn.setAttribute('aria-label', 'Скопировано');
+    btn._copyTimer = window.setTimeout(() => {
+      btn.classList.remove('is-copied');
+      btn.removeAttribute('aria-label');
+      btn._copyTimer = null;
+    }, COPY_FEEDBACK_MS);
+  }
+
+  /** Copy with in-place button feedback; a toast is shown only on failure. */
+  async function copyText(text, btn = null) {
+    const legacyCopy = () => {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '0';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    };
+    let copied = false;
     try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        const ta = document.createElement('textarea');
-        ta.value = text;
-        ta.style.position = 'fixed';
-        ta.style.opacity = '0';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        ta.remove();
+      if (navigator.clipboard && navigator.clipboard.writeText && window.isSecureContext) {
+        await navigator.clipboard.writeText(String(text ?? ''));
+        copied = true;
       }
-      showToast(successMsg, 'ok');
     } catch {
+      copied = false;
+    }
+    if (!copied) {
+      try {
+        copied = legacyCopy();
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      if (btn && btn.nodeType === 1) flashCopied(btn);
+    } else {
       showToast('Не удалось скопировать текст', 'error');
     }
+  }
+
+  /* =========================================================
+     Background scroll lock for drawers / modals
+     ========================================================= */
+
+  function lockScroll() {
+    const body = document.body;
+    if (body.classList.contains('is-scroll-locked')) return;
+    const scrollbar = window.innerWidth - document.documentElement.clientWidth;
+    body.style.paddingRight = scrollbar > 0 ? `${scrollbar}px` : '';
+    body.classList.add('is-scroll-locked');
+  }
+
+  function unlockScroll() {
+    const body = document.body;
+    body.classList.remove('is-scroll-locked');
+    body.style.paddingRight = '';
   }
 
   function buildHeaders(extra = {}) {
@@ -413,15 +508,18 @@
     if (sidebar) sidebar.classList.add('is-mobile-open');
     if (backdrop) backdrop.hidden = false;
     if (btn) btn.setAttribute('aria-expanded', 'true');
+    lockScroll();
   }
 
   function closeMobileSidebar() {
     const sidebar = $('sidebar');
     const backdrop = $('mobile-backdrop');
     const btn = $('mobile-menu-btn');
+    const wasOpen = sidebar && sidebar.classList.contains('is-mobile-open');
     if (sidebar) sidebar.classList.remove('is-mobile-open');
     if (backdrop) backdrop.hidden = true;
     if (btn) btn.setAttribute('aria-expanded', 'false');
+    if (wasOpen && !state.activeDrawerId) unlockScroll();
   }
 
   /* =========================================================
@@ -449,11 +547,17 @@
     state.activeDrawerId = drawerId;
     backdrop.hidden = false;
     drawer.hidden = false;
+    lockScroll();
 
     requestAnimationFrame(() => {
       backdrop.classList.add('is-open');
       drawer.classList.add('is-open');
     });
+    window.setTimeout(() => {
+      if (state.activeDrawerId !== drawerId) return;
+      const focusTarget = drawer.querySelector('input:not([type="hidden"]):not([readonly]), select, textarea') || drawer.querySelector('[data-action="close-drawers"]');
+      if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus({ preventScroll: true });
+    }, 230);
   }
 
   function closeDrawers(immediate = false) {
@@ -462,6 +566,8 @@
       state.drawerCloseTimer = null;
     }
     const backdrop = $('drawer-backdrop');
+    state.activeDrawerId = null;
+    unlockScroll();
     const finalize = () => {
       if (backdrop) {
         backdrop.classList.remove('is-open');
@@ -668,7 +774,7 @@
      ========================================================= */
 
   function parseHashView() {
-    const raw = (window.location.hash || '').replace(/^#\/?/, '').trim().toLowerCase();
+    const raw = (window.location.hash || '').replace(/^#\/?/, '').trim().toLowerCase().split('/')[0];
     return VIEWS.includes(raw) ? raw : 'home';
   }
 
@@ -684,14 +790,14 @@
       section.hidden = section.dataset.view !== target;
     });
 
-    const activeGroup = VIEW_TO_GROUP[target] || 'operations';
+    const activeGroup = Object.prototype.hasOwnProperty.call(VIEW_TO_GROUP, target) ? VIEW_TO_GROUP[target] : 'operations';
     document.querySelectorAll('.nav-accordion').forEach((acc) => {
       const isActiveGroup = acc.dataset.group === activeGroup;
       acc.classList.toggle('has-active', isActiveGroup);
       if (isActiveGroup) acc.classList.add('is-open');
     });
 
-    document.querySelectorAll('.nav-subitem[data-nav]').forEach((link) => {
+    document.querySelectorAll('.nav-subitem[data-nav], .nav-standalone[data-nav]').forEach((link) => {
       const active = link.dataset.nav === target;
       link.classList.toggle('is-active', active);
       if (active) link.setAttribute('aria-current', 'page');
@@ -700,9 +806,74 @@
 
     closeMobileSidebar();
     hideInfoPopover();
+    window.scrollTo(0, 0);
+    if (target === 'docs') {
+      loadDocsMedia();
+      updateDocsToc();
+    }
 
     await hydrateActiveView(true);
     renderAll();
+  }
+
+  /* =========================================================
+     Docs page: lazy screencasts, anchors, sticky TOC scroll-spy
+     ========================================================= */
+
+  function loadDocsMedia() {
+    if (state.docsMediaLoaded) return;
+    state.docsMediaLoaded = true;
+    document.querySelectorAll('.video-card img[data-src]').forEach((img) => {
+      const card = img.closest('.video-card');
+      img.addEventListener('load', () => {
+        img.hidden = false;
+        if (card) card.classList.add('has-media');
+      }, { once: true });
+      img.addEventListener('error', () => {
+        img.hidden = true;
+        if (card) card.classList.remove('has-media');
+      }, { once: true });
+      img.src = img.dataset.src;
+    });
+  }
+
+  async function goToDocAnchor(anchorId) {
+    if (state.activeDrawerId) closeDrawers(true);
+    if (state.view !== 'docs') await switchView('docs');
+    const el = $(anchorId);
+    if (!el) return;
+    const top = el.getBoundingClientRect().top + window.scrollY - 20;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    setActiveDocLink(anchorId);
+  }
+
+  function setActiveDocLink(anchorId) {
+    document.querySelectorAll('#docs-toc [data-doc-anchor]').forEach((a) => {
+      const active = a.dataset.docAnchor === anchorId;
+      a.classList.toggle('is-active', active);
+      if (active) a.setAttribute('aria-current', 'true');
+      else a.removeAttribute('aria-current');
+    });
+  }
+
+  let docsTocRaf = 0;
+  function updateDocsToc() {
+    if (state.view !== 'docs' || docsTocRaf) return;
+    docsTocRaf = requestAnimationFrame(() => {
+      docsTocRaf = 0;
+      const sections = [...document.querySelectorAll('[data-doc-section]')];
+      if (!sections.length) return;
+      let current = sections[0].id;
+      const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+      if (nearBottom) {
+        current = sections[sections.length - 1].id;
+      } else {
+        for (const s of sections) {
+          if (s.getBoundingClientRect().top <= 140) current = s.id;
+        }
+      }
+      setActiveDocLink(current);
+    });
   }
 
   /* =========================================================
@@ -711,6 +882,7 @@
 
   function renderAll() {
     renderSidebar();
+    renderDocsUrls();
     renderHome();
     renderConnect();
     renderApprovals();
@@ -790,19 +962,17 @@
     const savedPct = Number(cmp.per_round_saved_pct ?? (naiveTok ? ((naiveTok - gwTok) / naiveTok) * 100 : 98.3));
 
     if ($('home-hero-subtitle')) {
-      $('home-hero-subtitle').textContent = `${formatInt(catalogCount)} операций ЮKassa через ${gwCount} метаинструмента — экономия контекста и контроль рискованных шагов`;
+      $('home-hero-subtitle').textContent = `YooGate безопасно подключает AI-ассистента к магазину ЮKassa: агент видит ${gwCount} простых инструмента вместо ${formatInt(catalogCount)} операций, а возвраты и крупные суммы ждут вашего подтверждения.`;
     }
 
-    const pctFormatted = `−${formatPercent(savedPct)}`;
-    if ($('hero-compare-pct')) $('hero-compare-pct').textContent = pctFormatted;
-    if ($('hero-naive-val')) $('hero-naive-val').textContent = `${formatInt(naiveTok)} ток. · ${formatKB(naiveBytes)}`;
-    if ($('hero-gw-val')) $('hero-gw-val').textContent = `${formatInt(gwTok)} ток. · ${formatKB(gwBytes)}`;
+    renderIntegrationStatus();
+
+    if ($('hero-compare-pct')) $('hero-compare-pct').textContent = formatPercent(savedPct);
+    if ($('hero-naive-val')) $('hero-naive-val').textContent = `${formatInt(naiveTok)} ток.`;
+    if ($('hero-gw-val')) $('hero-gw-val').textContent = `${formatInt(gwTok)} ток.`;
     if ($('hero-gw-bar')) {
       const ratio = naiveTok > 0 ? Math.max(2.5, Math.min(100, (gwTok / naiveTok) * 100)) : 3;
       $('hero-gw-bar').style.width = `${ratio.toFixed(1)}%`;
-    }
-    if ($('hero-saved-foot')) {
-      $('hero-saved-foot').textContent = `${formatPercent(savedPct)} экономии · ${formatInt(savedTok)} ток. на каждом ходе агента`;
     }
 
     // KPI #1: schema tokens this session did NOT send to the LLM (server metric, grows with every
@@ -813,7 +983,7 @@
     );
     if ($('kpi-session-saved')) $('kpi-session-saved').textContent = `${formatInt(sessionSaved)} ток.`;
     if ($('kpi-session-sub')) {
-      $('kpi-session-sub').textContent = `${formatInt(sessionRounds)} ${pluralRu(sessionRounds, ['раунд', 'раунда', 'раундов'])} LLM без полного каталога схем`;
+      $('kpi-session-sub').textContent = `${formatInt(sessionRounds)} ${pluralRu(sessionRounds, ['запрос', 'запроса', 'запросов'])} агента без полного каталога схем`;
     }
 
     const mcpCount = Number(state.health.upstream_mcp_tools ?? state.tools.filter((t) => t.source === 'upstream_mcp').length);
@@ -827,10 +997,11 @@
 
     const pendingCount = state.approvals.filter((a) => a.status === 'pending').length;
     if ($('kpi-hitl-state')) {
-      $('kpi-hitl-state').textContent = state.policy.enabled ? 'HITL активен' : 'HITL выключен';
+      $('kpi-hitl-state').textContent = state.policy.enabled ? 'активен' : 'выключен';
+      $('kpi-hitl-state').classList.toggle('kpi-value--muted', !state.policy.enabled);
     }
     if ($('kpi-hitl-sub')) {
-      $('kpi-hitl-sub').textContent = `Порог ${formatRubFromMinor(state.policy.amount_threshold)} · ${pendingCount} ожидают`;
+      $('kpi-hitl-sub').textContent = `от ${formatRubFromMinor(state.policy.amount_threshold)} · ${pendingCount} ${pluralRu(pendingCount, ['ожидает', 'ожидают', 'ожидают'])}`;
     }
 
     const mcpUrl = `${publicBaseOrigin()}/mcp`;
@@ -845,8 +1016,8 @@
       if (recent.length === 0) {
         eventsBox.innerHTML = `
           <div class="empty-state">
-            <p>За текущую сессию обращений к шлюзу пока не было.</p>
-            <button type="button" class="btn btn-secondary btn-sm" data-demo="catalog_search">Выполнить пробный запрос</button>
+            <p>Агент ещё ничего не делал в этой сессии.</p>
+            <button type="button" class="btn btn-secondary btn-sm" data-demo="catalog_search">Запустить пробный поиск</button>
           </div>
         `;
       } else {
@@ -880,8 +1051,32 @@
     }
   }
 
+  function renderIntegrationStatus() {
+    const h = state.health || {};
+    const mcpCount = Number(h.upstream_mcp_tools ?? state.tools.filter((t) => t.source === 'upstream_mcp').length);
+    const mcpTotal = Math.max(mcpCount, 9);
+    const mcpDown = Boolean(h.upstream_unavailable) || mcpCount === 0;
+    const restCount = Number(h.openapi_tools ?? state.tools.filter((t) => t.source === 'openapi').length);
+    const restTotal = Math.max(restCount, 36);
+    const restAuth = h.rest_auth_configured;
+    if ($('home-status-mcp')) {
+      $('home-status-mcp').textContent = mcpDown ? 'Official MCP: недоступен' : `Official MCP: ${mcpCount}/${mcpTotal}`;
+    }
+    if ($('home-status-mcp-dot')) $('home-status-mcp-dot').className = `status-dot ${mcpDown ? 'status-dot--warn' : 'status-dot--ok'}`;
+    let restText = `REST API v3: ${restCount}/${restTotal}`;
+    if (restAuth === true) restText += ' · подключён';
+    else if (restAuth === false) restText += ' · требуется SecretKey';
+    if ($('home-status-rest')) $('home-status-rest').textContent = restText;
+    if ($('home-status-rest-dot')) {
+      $('home-status-rest-dot').className = `status-dot ${restAuth === false || restCount === 0 ? 'status-dot--warn' : 'status-dot--ok'}`;
+    }
+  }
+
   function renderStatusTag(status) {
     const s = String(status || 'ok').toLowerCase();
+    if (s === 'blocked_by_rbac' || s === 'forbidden') {
+      return '<span class="status-tag status-tag--danger">Заблокировано RBAC</span>';
+    }
     if (s === 'ok' || s === 'executed' || s === 'succeeded') {
       return '<span class="status-tag">Успешно</span>';
     }
@@ -957,17 +1152,28 @@
     if ($('connect-config-code')) $('connect-config-code').textContent = spec.code;
   }
 
-  function renderApprovals() {
+  function syncPolicyForm() {
     const enabledInput = $('policy-enabled-input');
     const rubInput = $('policy-threshold-rub');
-    if (enabledInput && document.activeElement !== enabledInput) {
-      enabledInput.checked = Boolean(state.policy.enabled);
-    }
-    if (rubInput && document.activeElement !== rubInput) {
-      rubInput.value = formatRubInputValue(Number(state.policy.amount_threshold) || 0);
+    if (enabledInput) enabledInput.checked = Boolean(state.policy.enabled);
+    if (rubInput) {
+      rubInput.value = formatRubInputValue(Number(state.policy.amount_threshold) || 0).replace('.', ',');
       rubInput.setCustomValidity('');
       rubInput.setAttribute('aria-invalid', 'false');
     }
+    if ($('policy-threshold-error')) $('policy-threshold-error').hidden = true;
+    if ($('policy-auth-notice')) $('policy-auth-notice').hidden = true;
+  }
+
+  function renderApprovals() {
+    const enabled = Boolean(state.policy.enabled);
+    if ($('policy-summary-dot')) $('policy-summary-dot').className = `status-dot ${enabled ? 'status-dot--ok' : 'status-dot--off'}`;
+    if ($('policy-summary-text')) {
+      $('policy-summary-text').textContent = enabled
+        ? `Защита включена · порог от ${formatRubFromMinor(state.policy.amount_threshold)} · возвраты и отмены требуют одобрения`
+        : `Защита выключена · операции выполняются без одобрения · сохранённый порог ${formatRubFromMinor(state.policy.amount_threshold)}`;
+    }
+    if (state.activeDrawerId !== 'policy-drawer') syncPolicyForm();
 
     document.querySelectorAll('#approvals-filter-tabs .segmented-btn').forEach((btn) => {
       const active = btn.dataset.approvalsFilter === state.approvalsFilter;
@@ -983,10 +1189,18 @@
     ));
 
     if (filtered.length === 0) {
-      const msg = state.approvalsFilter === 'pending'
-        ? 'Нет заявок, ожидающих подтверждения.'
-        : 'История обработанных заявок пока пуста.';
-      listEl.innerHTML = `<div class="empty-state"><p>${escapeHtml(msg)}</p></div>`;
+      if (state.approvalsFilter === 'pending') {
+        listEl.innerHTML = `
+          <div class="empty-state empty-state--roomy">
+            <span class="empty-state-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.5 3.2 8.3 7.5 9.5 4.3-1.2 7.5-5 7.5-9.5V6z" /><polyline points="9 12 11.2 14.2 15.5 9.8" /></svg></span>
+            <p class="empty-state-title">Нет заявок, ожидающих подтверждения</p>
+            <p>Когда агент попробует оформить возврат или операцию выше порога, заявка появится здесь.</p>
+            <button type="button" class="btn btn-secondary btn-sm" data-action="sandbox-refund-preset">Запустить проверку возврата в песочнице →</button>
+          </div>
+        `;
+      } else {
+        listEl.innerHTML = '<div class="empty-state empty-state--roomy"><p>История обработанных заявок пока пуста.</p></div>';
+      }
       return;
     }
 
@@ -1031,89 +1245,129 @@
     return target.includes('mock') || target.includes('demo payments');
   }
 
+  function buildScenarioCatalog() {
+    const installedNames = new Set(state.actions.map((a) => a.name));
+    const packByAction = new Map();
+    state.packs.forEach((pack) => {
+      (pack.actions || []).forEach((a) => {
+        if (!packByAction.has(a.name)) packByAction.set(a.name, pack);
+      });
+    });
+
+    const rows = [];
+    state.actions.forEach((act) => {
+      const pack = packByAction.get(act.name) || null;
+      rows.push({
+        kind: 'installed',
+        name: act.name,
+        description: act.description || 'Пользовательский сценарий',
+        source: pack ? pack.title : 'Свой сценарий (save_action)',
+        steps: act.plan && Array.isArray(act.plan.steps) ? act.plan.steps.length : null,
+        pack
+      });
+    });
+
+    state.packs.forEach((pack) => {
+      if (!state.showMockPacks && isMockPack(pack)) return;
+      (pack.actions || []).forEach((a) => {
+        if (installedNames.has(a.name) || a.installed) return;
+        rows.push({
+          kind: 'available',
+          name: a.name,
+          description: a.description || '',
+          source: pack.title,
+          steps: null,
+          pack
+        });
+      });
+    });
+    return rows;
+  }
+
   function renderScenarios() {
     const mockToggle = $('scenarios-show-mock');
     if (mockToggle) mockToggle.checked = state.showMockPacks;
 
-    const packsGrid = $('scenarios-packs-grid');
-    if (packsGrid) {
-      const visiblePacks = state.packs.filter((p) => state.showMockPacks || !isMockPack(p));
-      if (visiblePacks.length === 0) {
-        packsGrid.innerHTML = '<div class="empty-state"><p>Пакеты сценариев не найдены.</p></div>';
-      } else {
-        packsGrid.innerHTML = visiblePacks.map((pack) => {
-          const actionsList = (pack.actions || []).map((a) => `
-            <li>
-              <code>${escapeHtml(a.name)}</code>
-              <span>${escapeHtml(a.description || '')}</span>
-            </li>
-          `).join('');
-          const installedAll = pack.total_count > 0 && pack.installed_count >= pack.total_count;
-          const missing = Array.isArray(pack.missing_tools) ? pack.missing_tools : [];
-          const statusNote = installedAll
-            ? 'Установлен'
-            : pack.compatible
-              ? `${pack.total_count} сценариев готовы к установке`
-              : `Требуются инструменты: ${missing.join(', ')}`;
+    document.querySelectorAll('#scenarios-filter-tabs .segmented-btn').forEach((btn) => {
+      const active = btn.dataset.scenariosFilter === state.scenariosFilter;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
 
-          return `
-            <div class="pack-item">
-              <h4 class="pack-title">${escapeHtml(pack.title)}</h4>
-              <p class="pack-desc">${escapeHtml(pack.description || '')}</p>
-              <ul class="pack-actions-list">${actionsList}</ul>
-              <div class="pack-foot">
-                <span class="muted-meta">${escapeHtml(statusNote)}</span>
-                <button type="button" class="btn ${installedAll ? 'btn-secondary' : 'btn-primary'} btn-sm" data-install-pack="${escapeHtml(pack.id)}"${!pack.compatible && !installedAll ? ' disabled' : ''}>
-                  ${installedAll ? 'Переустановить' : 'Установить'}
-                </button>
-              </div>
-            </div>
-          `;
-        }).join('');
-      }
+    const all = buildScenarioCatalog();
+    const q = state.scenariosQuery.trim().toLowerCase();
+    const rows = all.filter((row) => {
+      if (state.scenariosFilter !== 'all' && row.kind !== state.scenariosFilter) return false;
+      if (!q) return true;
+      return `${row.name} ${row.description} ${row.source}`.toLowerCase().includes(q);
+    });
+
+    const installedCount = all.filter((r) => r.kind === 'installed').length;
+    const availableCount = all.length - installedCount;
+    if ($('scenarios-actions-count')) {
+      $('scenarios-actions-count').textContent = `${installedCount} ${pluralRu(installedCount, ['установлен', 'установлено', 'установлено'])} · ${availableCount} ${pluralRu(availableCount, ['доступен', 'доступно', 'доступно'])}`;
     }
 
-    if ($('scenarios-actions-count')) $('scenarios-actions-count').textContent = `${state.actions.length} сценариев`;
+    const box = $('scenarios-catalog');
+    if (!box) return;
+    if (rows.length === 0) {
+      let msg = 'По вашему запросу сценарии не найдены.';
+      if (!q && state.scenariosFilter === 'installed') msg = 'Пока нет установленных сценариев. Установите пакет во вкладке «Доступные» или создайте свой.';
+      if (!q && state.scenariosFilter === 'available') msg = 'Все доступные сценарии уже установлены.';
+      box.innerHTML = `<div class="empty-state empty-state--roomy"><p>${escapeHtml(msg)}</p><button type="button" class="btn btn-secondary btn-sm" data-open-drawer="scenario-drawer">+ Создать сценарий</button></div>`;
+      return;
+    }
 
-    const actionsBox = $('scenarios-actions-container');
-    if (actionsBox) {
-      if (state.actions.length === 0) {
-        actionsBox.innerHTML = '<div class="empty-state"><p>Пока нет сохранённых сценариев. Установите пакет выше или создайте сценарий вручную.</p></div>';
-      } else {
-        const rows = state.actions.map((act) => {
-          const stepsCount = act.plan && Array.isArray(act.plan.steps) ? act.plan.steps.length : '—';
-          return `
+    const body = rows.map((row) => {
+      const isInstalled = row.kind === 'installed';
+      const pack = row.pack;
+      const missing = pack && Array.isArray(pack.missing_tools) ? pack.missing_tools : [];
+      const canInstall = pack ? Boolean(pack.compatible) : false;
+      const status = isInstalled
+        ? '<span class="status-tag">Установлен</span>'
+        : canInstall
+          ? '<span class="status-tag status-tag--neutral">Доступен</span>'
+          : '<span class="status-tag status-tag--warn">Нет инструментов</span>';
+      const missingNote = !isInstalled && !canInstall && missing.length
+        ? `<span class="cell-sub">Нужны: ${escapeHtml(missing.slice(0, 4).join(', '))}${missing.length > 4 ? '…' : ''}</span>`
+        : '';
+      const actions = isInstalled
+        ? `
+            <button type="button" class="btn btn-secondary btn-xs" data-action-to-sandbox="${escapeHtml(row.name)}">В песочницу</button>
+            <button type="button" class="btn btn-outline btn-xs" data-inspect-action="${escapeHtml(row.name)}">План</button>
+            <button type="button" class="btn btn-outline-danger btn-xs" data-delete-action="${escapeHtml(row.name)}">Удалить</button>
+          `
+        : `<button type="button" class="btn btn-primary btn-xs" data-install-pack="${escapeHtml(pack ? pack.id : '')}"${canInstall ? '' : ' disabled'} title="Установить все сценарии пакета «${escapeHtml(row.source)}»">Установить пакет</button>`;
+      return `
+        <tr>
+          <td>
+            <span class="cell-mono cell-wrap">${escapeHtml(row.name)}</span>
+            <span class="cell-sub">${escapeHtml(row.description)}</span>
+          </td>
+          <td class="cell-wrap">${escapeHtml(row.source)}${missingNote}</td>
+          <td class="tabular">${row.steps === null ? '—' : escapeHtml(String(row.steps))}</td>
+          <td>${status}</td>
+          <td><div class="row-actions">${actions}</div></td>
+        </tr>
+      `;
+    }).join('');
+
+    box.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table data-table--scenarios">
+          <thead>
             <tr>
-              <td class="cell-mono">${escapeHtml(act.name)}</td>
-              <td>${escapeHtml(act.description || 'Пользовательский сценарий')}</td>
-              <td class="tabular">${escapeHtml(String(stepsCount))}</td>
-              <td>
-                <div class="inline-row">
-                  <button type="button" class="btn btn-secondary btn-xs" data-action-to-sandbox="${escapeHtml(act.name)}">В песочницу</button>
-                  <button type="button" class="btn btn-outline btn-xs" data-inspect-action="${escapeHtml(act.name)}">План</button>
-                  <button type="button" class="btn btn-outline-danger btn-xs" data-delete-action="${escapeHtml(act.name)}">Удалить</button>
-                </div>
-              </td>
+              <th>Сценарий</th>
+              <th>Источник</th>
+              <th>Шаги</th>
+              <th>Статус</th>
+              <th></th>
             </tr>
-          `;
-        }).join('');
-        actionsBox.innerHTML = `
-          <div class="table-wrap">
-            <table class="data-table">
-              <thead>
-                <tr>
-                  <th>Название</th>
-                  <th>Описание</th>
-                  <th>Шаги</th>
-                  <th>Действия</th>
-                </tr>
-              </thead>
-              <tbody>${rows}</tbody>
-            </table>
-          </div>
-        `;
-      }
-    }
+          </thead>
+          <tbody>${body}</tbody>
+        </table>
+      </div>
+    `;
   }
 
   function formatSourceLabel(source) {
@@ -1210,21 +1464,36 @@
   }
 
   function renderAccess() {
+    document.querySelectorAll('#access-tabs .segmented-btn').forEach((btn) => {
+      const active = btn.dataset.accessTab === state.accessTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    if ($('access-pane-agents')) $('access-pane-agents').hidden = state.accessTab !== 'agents';
+    if ($('access-pane-roles')) $('access-pane-roles').hidden = state.accessTab !== 'roles';
+
     const rolesTbody = $('roles-tbody');
     if (rolesTbody) {
       rolesTbody.innerHTML = state.roles.map((r) => {
-        const methods = Array.isArray(r.allowed_methods) ? r.allowed_methods.join(', ') : '—';
+        const methods = Array.isArray(r.allowed_methods) ? r.allowed_methods : [];
+        const toolsCount = Array.isArray(r.allowed_tools) ? r.allowed_tools.length : 0;
+        const methodsHtml = methods.length
+          ? methods.map((m) => `<span class="method-pill">${escapeHtml(m)}</span>`).join('')
+          : '—';
         return `
           <tr>
             <td>
-              <strong>${escapeHtml(r.label || r.name)}</strong>
-              <span class="cell-sub">${escapeHtml(r.description || r.name)}</span>
+              <strong class="cell-wrap">${escapeHtml(r.label || r.name)}</strong>
+              <span class="cell-sub cell-wrap">${escapeHtml(humanizeKopecks(r.description || r.name))}</span>
             </td>
-            <td class="cell-mono">${escapeHtml(methods)}</td>
+            <td>
+              <div class="method-pills">${methodsHtml}</div>
+              <span class="cell-sub">${toolsCount ? `Инструментов в списке: ${toolsCount}` : 'Все инструменты каталога'}</span>
+            </td>
             <td class="tabular">${escapeHtml(formatRoleLimit(r.max_amount_minor))}</td>
             <td>${r.can_save_actions ? 'Разрешено' : 'Запрещено'}</td>
-            <td>
-              ${r.builtin ? '' : `<button type="button" class="btn btn-outline-danger btn-xs" data-delete-role="${escapeHtml(r.name)}">Удалить</button>`}
+            <td class="cell-actions">
+              ${r.builtin ? '<span class="muted-meta">Встроенная</span>' : `<button type="button" class="btn btn-outline-danger btn-xs" data-delete-role="${escapeHtml(r.name)}">Удалить</button>`}
             </td>
           </tr>
         `;
@@ -1243,20 +1512,21 @@
     const agentsBox = $('agents-table-container');
     if (agentsBox) {
       if (state.agents.length === 0) {
-        agentsBox.innerHTML = '<div class="empty-state"><p>Активных ключей агентов нет. Выпустите ключ выше, чтобы ограничить права подключённой LLM.</p></div>';
+        agentsBox.innerHTML = '<div class="empty-state empty-state--roomy"><p>Активных ключей агентов нет. Выпустите ключ, чтобы ограничить права подключённой модели.</p><button type="button" class="btn btn-secondary btn-sm" data-open-drawer="agent-drawer">+ Выпустить ключ</button></div>';
       } else {
         const rows = state.agents.map((ag) => {
           const allowCnt = Array.isArray(ag.allowed_tools) ? ag.allowed_tools.length : 0;
           const denyCnt = Array.isArray(ag.denied_tools) ? ag.denied_tools.length : 0;
           const scopeStr = allowCnt || denyCnt ? `allow: ${allowCnt}, deny: ${denyCnt}` : 'По политике роли';
+          const roleObj = state.roles.find((r) => r.name === ag.role);
           return `
             <tr>
-              <td><strong>${escapeHtml(ag.name)}</strong></td>
-              <td>${escapeHtml(ag.role)}</td>
+              <td><strong class="cell-wrap">${escapeHtml(ag.name)}</strong>${ag.token_preview ? `<span class="cell-sub cell-mono cell-mono--quiet">${escapeHtml(ag.token_preview)}</span>` : ''}</td>
+              <td class="cell-wrap">${escapeHtml(roleObj ? (roleObj.label || ag.role) : ag.role)}</td>
               <td class="tabular">${ag.max_amount_minor !== null && ag.max_amount_minor !== undefined ? escapeHtml(formatRubFromMinor(ag.max_amount_minor)) : 'По роли'}</td>
-              <td>${escapeHtml(scopeStr)}</td>
+              <td class="cell-wrap">${escapeHtml(scopeStr)}</td>
               <td class="tabular">${escapeHtml(formatDateTime(ag.created_at))}</td>
-              <td>
+              <td class="cell-actions">
                 ${ag.from_env ? '<span class="muted-meta">ENV</span>' : `<button type="button" class="btn btn-outline-danger btn-xs" data-revoke-agent="${escapeHtml(ag.id)}">Отозвать</button>`}
               </td>
             </tr>
@@ -1264,7 +1534,7 @@
         }).join('');
         agentsBox.innerHTML = `
           <div class="table-wrap">
-            <table class="data-table">
+            <table class="data-table data-table--agents">
               <thead>
                 <tr>
                   <th>Имя</th>
@@ -1282,7 +1552,7 @@
       }
     }
 
-    renderRoleToolPicker();
+    if (state.activeDrawerId !== 'role-drawer') renderRoleToolPicker();
   }
 
   function renderRoleToolPicker() {
@@ -1296,6 +1566,10 @@
         <span>${escapeHtml(t.name)}</span>
       </label>
     `).join('');
+    const count = state.selectedRoleTools.size;
+    if ($('role-tool-count')) {
+      $('role-tool-count').textContent = count ? `выбрано: ${count}` : 'не ограничен';
+    }
   }
 
   function buildAdaptivePlanPreset(presetKey) {
@@ -1378,24 +1652,45 @@
     };
   }
 
+  const ROLE_LABELS_FALLBACK = { admin: 'Администратор', support: 'Поддержка', analyst: 'Аналитик' };
+
+  function roleLabel(name) {
+    if (!name) return '—';
+    const r = state.roles.find((x) => x.name === name);
+    if (r && r.label) return r.label;
+    return ROLE_LABELS_FALLBACK[name] || name;
+  }
+
   function renderSandboxControls() {
     const roleSelect = $('sb-role');
     if (roleSelect && state.roles.length > 0) {
       const prev = roleSelect.value;
       roleSelect.innerHTML = state.roles
-        .map((r) => `<option value="${escapeHtml(r.name)}">Роль: ${escapeHtml(r.label || r.name)}</option>`)
+        .map((r) => `<option value="${escapeHtml(r.name)}">${escapeHtml(r.label || ROLE_LABELS_FALLBACK[r.name] || r.name)}${r.builtin ? '' : ' · своя'}</option>`)
         .join('');
-      if (prev && state.roles.some((r) => r.name === prev)) roleSelect.value = prev;
-    }
-    const roleNote = $('sb-role-note');
-    if (roleNote) {
-      if (state.adminUnlocked && state.adminAuthEnabled) {
-        roleNote.textContent = 'С ключом администратора сервер принудительно применяет роль admin: выбор роли не влияет на проверку прав.';
-      } else if (state.demoMode) {
-        roleNote.textContent = 'Демо-режим: сервер принудительно применяет роль analyst (анонимный доступ). Реальная роль берётся из Bearer-токена агента.';
-      } else {
-        roleNote.textContent = 'Локальный режим без ключей: сервер учитывает только роли support и analyst, остальные выполняются как admin.';
+      if (prev && state.roles.some((r) => r.name === prev)) {
+        roleSelect.value = prev;
+      } else if (!state.sandboxRoleInitialized && state.roles.some((r) => r.name === 'admin')) {
+        roleSelect.value = 'admin';
       }
+      state.sandboxRoleInitialized = true;
+    }
+
+    const isSearch = state.sandboxMode === 'search';
+    document.querySelectorAll('#sandbox-mode-tabs .segmented-btn').forEach((btn) => {
+      const active = btn.dataset.sandboxMode === state.sandboxMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    if ($('sandbox-search-form')) $('sandbox-search-form').hidden = !isSearch;
+    if ($('sandbox-execute-input')) $('sandbox-execute-input').hidden = isSearch;
+    if ($('sandbox-role-wrap')) $('sandbox-role-wrap').hidden = isSearch;
+    if ($('sandbox-search-cta')) $('sandbox-search-cta').hidden = !isSearch;
+    if ($('sandbox-execute-cta')) $('sandbox-execute-cta').hidden = isSearch;
+    if ($('sandbox-input-meta')) {
+      $('sandbox-input-meta').innerHTML = isSearch
+        ? 'Фильтр по каталогу или Python-выражение'
+        : 'План в Plan DSL (JSON), обязательно поле <code>return</code>';
     }
 
     document.querySelectorAll('#sandbox-search-mode .segmented-btn').forEach((btn) => {
@@ -1406,6 +1701,32 @@
     if ($('sandbox-filter-fields')) $('sandbox-filter-fields').hidden = state.sandboxSearchMode !== 'filter';
     if ($('sandbox-code-fields')) $('sandbox-code-fields').hidden = state.sandboxSearchMode !== 'code';
 
+    // Result pane: show only the active mode's output (or the empty placeholder).
+    const searchOut = $('sandbox-search-output');
+    const execOut = $('sandbox-execute-output');
+    const hasSearch = searchOut && searchOut.dataset.hasResult === '1';
+    const hasExec = execOut && execOut.dataset.hasResult === '1';
+    if (searchOut) searchOut.hidden = !(isSearch && hasSearch);
+    if (execOut) execOut.hidden = !(!isSearch && hasExec);
+    const showEmpty = isSearch ? !hasSearch : !hasExec;
+    if ($('sandbox-result-empty')) $('sandbox-result-empty').hidden = !showEmpty;
+    if ($('sandbox-result-empty-text')) {
+      $('sandbox-result-empty-text').textContent = isSearch
+        ? 'Задайте запрос и нажмите «Найти»: здесь появятся подходящие инструменты каталога.'
+        : 'Выберите пресет и нажмите «Репетиция (Dry-Run)»: здесь появится вердикт роли, сумма в рублях и статус HITL.';
+    }
+
+    document.querySelectorAll('#sandbox-result-tabs .segmented-btn').forEach((btn) => {
+      const active = btn.dataset.resultTab === state.sandboxResultTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    const showJson = state.sandboxResultTab === 'json';
+    ['sandbox-search', 'sandbox-execute'].forEach((prefix) => {
+      if ($(`${prefix}-human`)) $(`${prefix}-human`).hidden = showJson;
+      if ($(`${prefix}-pre`)) $(`${prefix}-pre`).hidden = !showJson;
+    });
+
     const planTextarea = $('sandbox-plan-input');
     if (planTextarea && state.tools.length > 0 && !planTextarea.value.trim()) {
       planTextarea.value = JSON.stringify(buildAdaptivePlanPreset('refund_hitl'), null, 2);
@@ -1414,24 +1735,35 @@
 
   function renderWebhooks() {
     if ($('webhook-endpoint-url')) {
-      $('webhook-endpoint-url').value = `${publicBaseOrigin()}/webhooks/yookassa`;
+      $('webhook-endpoint-url').textContent = `${publicBaseOrigin()}/webhooks/yookassa`;
     }
+
+    document.querySelectorAll('#webhooks-tabs .segmented-btn').forEach((btn) => {
+      const active = btn.dataset.webhooksTab === state.webhooksTab;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    if ($('webhooks-rules-container')) $('webhooks-rules-container').hidden = state.webhooksTab !== 'rules';
+    if ($('webhooks-deliveries-container')) $('webhooks-deliveries-container').hidden = state.webhooksTab !== 'log';
 
     const secEl = $('webhook-security-status');
     if (secEl) {
       if (state.authStatus) {
-        const cidr = state.authStatus.webhook_cidr_restricted ? 'CIDR ЮKassa: включена' : 'CIDR ЮKassa: не ограничена';
-        const secret = state.authStatus.webhook_secret_enabled ? 'Секрет заголовка: настроен' : 'Секрет заголовка: не задан';
-        secEl.innerHTML = `<span>${escapeHtml(cidr)}</span><span>·</span><span>${escapeHtml(secret)}</span>`;
+        const cidrOn = Boolean(state.authStatus.webhook_cidr_restricted);
+        const hmacOn = Boolean(state.authStatus.webhook_secret_enabled);
+        secEl.innerHTML = `
+          <span class="sec-item"><span class="status-dot ${cidrOn ? 'status-dot--ok' : 'status-dot--off'}"></span>CIDR ЮKassa: ${cidrOn ? 'включена' : 'не ограничена'}</span>
+          <span class="sec-item"><span class="status-dot ${hmacOn ? 'status-dot--ok' : 'status-dot--off'}"></span>HMAC-подпись: ${hmacOn ? 'настроена' : 'не задана'}</span>
+        `;
       } else {
-        secEl.innerHTML = '<span>Проверка источника: стандартная политика шлюза</span>';
+        secEl.innerHTML = '<span class="sec-item"><span class="status-dot status-dot--ok"></span>Проверка источника: CIDR ЮKassa + HMAC по политике шлюза</span>';
       }
     }
 
     const rulesBox = $('webhooks-rules-container');
     if (rulesBox) {
       if (state.webhooksRules.length === 0) {
-        rulesBox.innerHTML = '<div class="empty-state"><p>Правила вебхуков пока не добавлены.</p></div>';
+        rulesBox.innerHTML = '<div class="empty-state empty-state--roomy"><p>Правил пока нет. Добавьте правило, чтобы шлюз сам реагировал на события ЮKassa.</p><button type="button" class="btn btn-secondary btn-sm" data-open-drawer="webhook-rule-drawer">+ Новое правило</button></div>';
       } else {
         const rows = state.webhooksRules.map((rule) => `
           <tr>
@@ -1444,7 +1776,7 @@
         rulesBox.innerHTML = `
           <div class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>Событие</th><th>Сценарий / инструмент</th><th>Режим</th><th></th></tr></thead>
+              <thead><tr><th>Событие ЮKassa</th><th>Что запускаем</th><th>Режим</th><th></th></tr></thead>
               <tbody>${rows}</tbody>
             </table>
           </div>
@@ -1455,7 +1787,7 @@
     const delivBox = $('webhooks-deliveries-container');
     if (delivBox) {
       if (state.webhooksEvents.length === 0) {
-        delivBox.innerHTML = '<div class="empty-state"><p>Доставок вебхуков пока не зарегистрировано.</p></div>';
+        delivBox.innerHTML = '<div class="empty-state empty-state--roomy"><p>Уведомлений пока не было. Отправьте тестовое, чтобы увидеть запись в журнале.</p><button type="button" class="btn btn-secondary btn-sm" data-open-drawer="webhook-sim-drawer">Тест уведомления</button></div>';
       } else {
         const rows = state.webhooksEvents.map((ev) => `
           <tr>
@@ -1526,17 +1858,50 @@
   function renderAbout() {
     if ($('about-mcp-url')) $('about-mcp-url').textContent = `${publicBaseOrigin()}/mcp`;
     if ($('about-shop-id')) $('about-shop-id').textContent = extractShopNumber(state.accountId);
-    const hashShort = state.health.spec_hash ? String(state.health.spec_hash).slice(0, 12) : '—';
-    if ($('about-spec-hash')) $('about-spec-hash').textContent = `specs/yookassa.yaml (SHA-256: ${hashShort})`;
-    const mcpCount = Number(state.health.upstream_mcp_tools ?? 0);
-    const restCount = Number(state.health.openapi_tools ?? 0);
-    const customCount = Number(state.health.custom_actions ?? state.actions.length);
+    const h = state.health || {};
+    const hashShort = h.spec_hash ? String(h.spec_hash).slice(0, 16) : '—';
+    if ($('about-spec-hash')) {
+      $('about-spec-hash').textContent = hashShort;
+      $('about-spec-hash').title = h.spec_hash || '';
+    }
+    const mcpCount = Number(h.upstream_mcp_tools ?? 0);
+    const restCount = Number(h.openapi_tools ?? 0);
+    const overlayCount = Number(h.overlay_tools ?? 0);
+    const customCount = Number(h.custom_actions ?? state.actions.length);
+    if ($('about-mcp-official')) {
+      $('about-mcp-official').textContent = h.upstream_unavailable
+        ? 'mcp.yookassa.ru/hackathon · временно недоступен'
+        : `mcp.yookassa.ru/hackathon · ${mcpCount} ${pluralRu(mcpCount, ['инструмент', 'инструмента', 'инструментов'])} · подключён`;
+    }
+    if ($('about-rest-status')) {
+      let restText = `${restCount} ${pluralRu(restCount, ['метод', 'метода', 'методов'])}`;
+      if (overlayCount > 0) restText += ` (+${overlayCount} через Overlay)`;
+      if (h.rest_auth_configured === true) restText += ' · подключён';
+      else if (h.rest_auth_configured === false) restText += ' · нужен SecretKey';
+      $('about-rest-status').textContent = restText;
+    }
     if ($('about-catalog-counts')) {
-      $('about-catalog-counts').textContent = `${mcpCount} Official MCP · ${restCount} REST API v3 · ${customCount} сценариев`;
+      $('about-catalog-counts').textContent = `${mcpCount} Official MCP · ${restCount} REST API v3 · ${customCount} ${pluralRu(customCount, ['сценарий', 'сценария', 'сценариев'])}`;
     }
     if ($('about-last-reload')) {
-      $('about-last-reload').textContent = formatDateTime(state.health.last_reload_at);
+      const parts = [];
+      if (h.last_checked_at) parts.push(`проверка ${formatDateTime(h.last_checked_at)}`);
+      if (h.last_reload_at) parts.push(`обновлено ${formatDateTime(h.last_reload_at)}`);
+      if (h.reload_count !== undefined) parts.push(`перезагрузок: ${formatInt(h.reload_count)}`);
+      $('about-last-reload').textContent = parts.length ? `Включено · ${parts.join(' · ')}` : 'Включено';
     }
+    if ($('about-mode')) {
+      $('about-mode').textContent = state.demoMode ? 'Демо · тестовый магазин, без реальных списаний' : 'Рабочий режим';
+    }
+  }
+
+  function renderDocsUrls() {
+    const mcpUrl = `${publicBaseOrigin()}/mcp`;
+    document.querySelectorAll('.docs-mcp-url').forEach((el) => { el.textContent = mcpUrl; });
+    const cursor = $('docs-code-cursor');
+    if (cursor) cursor.textContent = `{\n  "mcpServers": {\n    "yookassa-yoogate": {\n      "url": "${mcpUrl}"\n    }\n  }\n}`;
+    const claude = $('docs-code-claude');
+    if (claude) claude.textContent = `{\n  "mcpServers": {\n    "yookassa-yoogate": {\n      "command": "npx",\n      "args": ["-y", "mcp-remote", "${mcpUrl}"]\n    }\n  }\n}`;
   }
 
   function renderSettingsDrawerState() {
@@ -1583,20 +1948,20 @@
 
   const DEMO_META = {
     catalog_search: {
-      title: 'Поиск в каталоге ЮKassa',
-      subtitle: 'Фильтрация 45 инструментов через метаинструмент search без загрузки всех схем в контекст'
+      title: 'Найти методы оплаты',
+      subtitle: 'Агент нашёл нужные операции через search, не загружая в контекст все 45 описаний'
     },
     refund_hitl_preview: {
-      title: 'Возврат 2 500 ₽ · репетиция и HITL',
-      subtitle: 'Симуляция возврата через dry_run с проверкой порога риска и контролем оператора'
+      title: 'Проверка возврата 2 500 ₽',
+      subtitle: 'Репетиция возврата: сумма выше порога, поэтому защита HITL потребует подтверждение оператора'
     },
     payment_54fz_autopay: {
-      title: 'Платёж с чеком 54-ФЗ и автоплатежом',
-      subtitle: 'Валидация фискального чека и флага save_payment_method без реального списания'
+      title: 'Платёж с чеком 54-ФЗ',
+      subtitle: 'Проверка платежа 490 ₽ с фискальным чеком и сохранением способа оплаты без реального списания'
     },
     hybrid_batch_audit: {
-      title: 'Гибридная сверка Official MCP + REST API v3',
-      subtitle: 'Объединение вызовов MCP ЮKassa и REST-ручки /me в одном декларативном плане'
+      title: 'Сводка MCP + REST API',
+      subtitle: 'Платежи из Official MCP ЮKassa и настройки магазина из REST API v3 одним планом'
     }
   };
 
@@ -1841,6 +2206,18 @@
     openDrawerById('detail-drawer');
   }
 
+  function openFormDrawer(drawerId) {
+    if (!DRAWER_IDS.includes(drawerId)) return;
+    if (drawerId === 'policy-drawer') syncPolicyForm();
+    if (drawerId === 'role-drawer') renderRoleToolPicker();
+    if (drawerId === 'agent-drawer') renderAccess();
+    if (drawerId === 'settings-drawer') {
+      openSettingsDrawer();
+      return;
+    }
+    openDrawerById(drawerId);
+  }
+
   function openSettingsDrawer() {
     $('reset-step-1').hidden = false;
     $('reset-step-2').hidden = true;
@@ -2027,6 +2404,54 @@
     }
   }
 
+  const SANDBOX_OUTCOME_LABELS = {
+    executed_read: 'Чтение выполнено',
+    planned_mutation: 'Перехвачено репетицией',
+    simulated_dependent_read: 'Симуляция',
+    skipped_offline_read: 'Чтение пропущено (офлайн)',
+    skipped_by_when: 'Пропущено по условию',
+    blocked_by_rbac: 'Заблокировано ролью',
+    ok: 'Успешно'
+  };
+
+  const VERDICT_ICONS = {
+    ok: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 12.5 10 17 19 7.5" /></svg>',
+    blocked: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8" /><line x1="6.5" y1="17.5" x2="17.5" y2="6.5" /></svg>',
+    warn: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4 21 19H3z" /><line x1="12" y1="10" x2="12" y2="14" /><circle cx="12" cy="16.6" r="0.4" fill="currentColor" /></svg>',
+    info: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8" /><line x1="12" y1="11" x2="12" y2="16" /><circle cx="12" cy="8" r="0.4" fill="currentColor" /></svg>'
+  };
+
+  function verdictHtml(tone, title, sub) {
+    return `
+      <div class="verdict verdict--${tone}">
+        <span class="verdict-icon" aria-hidden="true">${VERDICT_ICONS[tone] || VERDICT_ICONS.info}</span>
+        <div class="verdict-body">
+          <div class="verdict-title">${escapeHtml(title)}</div>
+          ${sub ? `<div class="verdict-sub">${escapeHtml(sub)}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function resultRowsHtml(rows) {
+    const items = rows.filter(Boolean).map((r) => `
+      <div class="result-row">
+        <span class="result-key">${escapeHtml(r.k)}</span>
+        <span class="result-val${r.tone ? ` result-val--${r.tone}` : ''}">${r.html ? r.v : escapeHtml(r.v)}</span>
+      </div>
+    `).join('');
+    return items ? `<div class="result-rows">${items}</div>` : '';
+  }
+
+  function setSandboxOutput(kind, humanHtml, rawData) {
+    const out = $(`sandbox-${kind}-output`);
+    if (!out) return;
+    out.dataset.hasResult = '1';
+    $(`sandbox-${kind}-human`).innerHTML = humanHtml;
+    $(`sandbox-${kind}-pre`).textContent = JSON.stringify(rawData ?? null, null, 2);
+    renderSandboxControls();
+  }
+
   async function runSandboxSearch() {
     const body = { account_id: state.accountId };
     if (state.sandboxSearchMode === 'code') {
@@ -2043,20 +2468,138 @@
     }
 
     const res = await apiFetch('/api/search', { method: 'POST', body });
-    const out = $('sandbox-search-output');
-    const pre = $('sandbox-search-pre');
-    const meta = $('sandbox-search-meta');
-    out.hidden = false;
-
     if (!res.ok) {
-      meta.textContent = `Ошибка ${res.status}`;
-      pre.textContent = JSON.stringify(res.data, null, 2);
+      setSandboxOutput('search', verdictHtml('blocked', 'Поиск не выполнен', describeHttpError(res, 'Ошибка поиска')), res.data);
       return;
     }
     const result = res.data && res.data.result;
-    meta.textContent = Array.isArray(result) ? `Найдено: ${result.length}` : 'Выполнено';
-    pre.textContent = JSON.stringify(res.data, null, 2);
+    let html = '';
+    if (Array.isArray(result)) {
+      const objects = result.filter((t) => t && typeof t === 'object' && t.name);
+      html += verdictHtml('ok', `Найдено: ${formatInt(result.length)} ${pluralRu(result.length, ['инструмент', 'инструмента', 'инструментов'])}`,
+        state.sandboxSearchMode === 'code' ? 'Результат Python-выражения в изолированной песочнице' : 'Агент получит только эти описания, а не весь каталог');
+      if (objects.length) {
+        html += `<div class="found-list">${objects.slice(0, 40).map((t) => {
+          const m = String(t.method || (t.source === 'upstream_mcp' ? 'MCP' : 'GET')).toUpperCase();
+          const path = t.source === 'upstream_mcp' ? 'Official MCP' : (t.path || '');
+          return `
+            <div class="found-row">
+              <span class="method-pill method-pill--${escapeHtml(m.toLowerCase())}">${escapeHtml(m)}</span>
+              <div class="found-main">
+                <span class="cell-mono cell-wrap">${escapeHtml(t.name)}</span>
+                <span class="cell-sub cell-wrap">${escapeHtml(normalizeBrand(t.summary || t.description || path))}</span>
+              </div>
+            </div>
+          `;
+        }).join('')}</div>`;
+      } else if (result.length) {
+        html += `<div class="chip-list">${result.slice(0, 60).map((v) => `<span class="chip">${escapeHtml(typeof v === 'object' ? JSON.stringify(v) : String(v))}</span>`).join('')}</div>`;
+      }
+    } else {
+      html += verdictHtml('ok', 'Выполнено', 'Подробный ответ — на вкладке JSON');
+    }
+    setSandboxOutput('search', html, res.data);
     refreshDashboard(true);
+  }
+
+  function describeRbacBlock(data, roleName) {
+    const rbac = (data && data.rbac_decision) || {};
+    const effRole = (data && (data.simulated_role || data.effective_role)) || roleName;
+    const reason = prettyText(rbac.reason || (data && data.error) || 'Операция запрещена политикой роли');
+    const limit = rbac.role_limit_minor;
+    const isLimit = /лимит|limit|amount|сумм|превыш/i.test(reason) && limit !== null && limit !== undefined && Number(limit) > 0;
+    const title = isLimit
+      ? `Превышен лимит роли ${roleLabel(effRole)}: ${formatRubFromMinor(limit)}`
+      : `Заблокировано ролью ${roleLabel(effRole)}`;
+    return { title, reason, effRole, limit };
+  }
+
+  function renderExecuteHuman(res, dryRun, roleName) {
+    const data = res.data || {};
+    const modeRow = { k: 'Режим', v: dryRun ? 'Репетиция (Dry-Run) — деньги не списываются' : 'Реальное выполнение' };
+
+    // RBAC block: HTTP 403 (Backend v3) or 200 with ok:false (compatible variant).
+    if (data.blocked_by_rbac) {
+      const b = describeRbacBlock(data, roleName);
+      return verdictHtml('blocked', b.title, b.reason) + resultRowsHtml([
+        modeRow,
+        { k: 'Роль симуляции', v: `${roleLabel(b.effRole)} <code>${escapeHtml(b.effRole)}</code>`, html: true },
+        { k: 'Лимит роли', v: b.limit === null || b.limit === undefined ? 'Без лимита' : (Number(b.limit) === 0 ? 'Только чтение' : formatRubFromMinor(b.limit)) },
+        { k: 'Мутации в ЮKassa', v: 'Не выполнялись', tone: 'ok' }
+      ]);
+    }
+
+    if (!res.ok) {
+      const title = res.status === 400 ? 'Запрос отклонён' : 'Не удалось выполнить план';
+      return verdictHtml('blocked', title, prettyText(describeHttpError(res, 'Ошибка выполнения')));
+    }
+    if (data.ok === false || data.error) {
+      return verdictHtml('blocked', 'План завершился с ошибкой', prettyText(data.error || 'Ошибка выполнения плана'));
+    }
+
+    const rbac = data.rbac_decision;
+    const simRole = data.simulated_role || data.effective_role || null;
+    let html = '';
+
+    if (data.status === 'approval_required') {
+      html += verdictHtml('warn', 'Отправлено на подтверждение HITL', 'Мутации не выполнены: заявка ждёт решения оператора в разделе «Подтверждения HITL».');
+      html += resultRowsHtml([
+        modeRow,
+        { k: 'ID заявки', v: `<code>${escapeHtml(data.approval_id || '—')}</code>`, html: true },
+        Array.isArray(data.risky_steps) && data.risky_steps.length ? { k: 'Рискованных шагов', v: formatInt(data.risky_steps.length), tone: 'warn' } : null
+      ]);
+      html += '<div class="result-actions"><a href="#approvals" class="text-link" data-nav="approvals">Открыть очередь подтверждений →</a></div>';
+      return html;
+    }
+
+    if (data.dry_run && data.summary) {
+      const s = data.summary;
+      const amount = Number(s.total_amount_minor || 0);
+      const needsHitl = Boolean(s.would_require_approval);
+      if (rbac && rbac.allowed !== false) {
+        const lim = rbac.role_limit_minor;
+        html += verdictHtml('ok', `Разрешено ролью ${roleLabel(simRole || roleName)}`,
+          lim === null || lim === undefined ? 'Лимит суммы для роли не задан' : `Лимит роли: ${Number(lim) === 0 ? 'только чтение' : formatRubFromMinor(lim)}`);
+      } else if (simRole) {
+        html += verdictHtml('info', `Права проверены для роли ${roleLabel(simRole)}`, '');
+      } else {
+        html += verdictHtml('info', 'Репетиция выполнена', 'Сервер применил роль из токена или демо-режима');
+      }
+      html += resultRowsHtml([
+        modeRow,
+        simRole ? { k: 'Роль симуляции', v: `${roleLabel(simRole)} <code>${escapeHtml(simRole)}</code>`, html: true } : null,
+        { k: 'Финансовый эффект', v: amount > 0 ? formatRubFromMinor(amount) : '0 ₽ (только чтение)', tone: amount > 0 ? '' : 'ok' },
+        { k: 'Чтений / мутаций', v: `${formatInt(s.read_calls_executed || 0)} / ${formatInt(s.mutations_planned || 0)}` },
+        {
+          k: 'Защита HITL',
+          v: needsHitl
+            ? `Потребуется одобрение оператора${state.policy.enabled ? ` (порог от ${formatRubFromMinor(state.policy.amount_threshold)})` : ''}`
+            : (state.policy.enabled ? 'Одобрение не требуется' : 'HITL выключен в политике'),
+          tone: needsHitl ? 'warn' : 'ok'
+        }
+      ]);
+      const risks = [];
+      (data.planned_mutations || []).forEach((m) => (m.risk_reasons || []).forEach((r) => risks.push(prettyText(r))));
+      if (risks.length) {
+        html += `<div class="risk-box"><strong>Флаги риска</strong>${[...new Set(risks)].map((r) => `<span>• ${escapeHtml(r)}</span>`).join('')}</div>`;
+      }
+      const trace = Array.isArray(data.step_trace) ? data.step_trace : [];
+      if (trace.length) {
+        html += `<div class="trace-list">${trace.map((step, i) => `
+          <div class="trace-row">
+            <span class="trace-num">${i + 1}</span>
+            <span class="trace-tool">${escapeHtml(step.tool || step.id || 'step')}</span>
+            <span class="trace-detail">${escapeHtml(prettyText(step.detail || step.path || (step.tool && step.id !== step.tool ? `шаг ${step.id}` : '')))}</span>
+            <span class="trace-outcome">${escapeHtml(SANDBOX_OUTCOME_LABELS[step.action || step.status] || step.action || step.status || 'OK')}</span>
+          </div>
+        `).join('')}</div>`;
+      }
+      return html;
+    }
+
+    html += verdictHtml('ok', 'План успешно выполнен', dryRun ? '' : 'Операции отправлены в ЮKassa');
+    html += resultRowsHtml([modeRow]);
+    return html;
   }
 
   async function runSandboxExecute(dryRun) {
@@ -2064,91 +2607,22 @@
     try {
       plan = JSON.parse($('sandbox-plan-input').value);
     } catch {
-      showToast('Некорректный JSON в поле плана', 'error');
+      setSandboxOutput('execute', verdictHtml('blocked', 'Некорректный JSON в плане', 'Проверьте запятые и кавычки в редакторе слева.'), null);
       return;
     }
 
     const role = $('sb-role') ? $('sb-role').value : '';
     const extraHeaders = role ? { 'X-Agent-Role': role } : {};
+    const body = { plan, dry_run: dryRun, account_id: state.accountId };
+    // simulate_role is honoured by the server only for dry_run; real execution keeps the token / demo role.
+    if (dryRun && role) body.simulate_role = role;
     const res = await apiFetch('/api/execute', {
       method: 'POST',
       headers: extraHeaders,
-      body: { plan, dry_run: dryRun, account_id: state.accountId }
+      body
     });
 
-    const out = $('sandbox-execute-output');
-    const metricsEl = $('sandbox-impact-metrics');
-    const risksEl = $('sandbox-impact-risks');
-    const pre = $('sandbox-execute-pre');
-    out.hidden = false;
-    pre.textContent = JSON.stringify(res.data, null, 2);
-
-    if (!res.ok) {
-      metricsEl.innerHTML = `<div class="metric-cell"><span class="metric-cell-label">Ошибка</span><span class="metric-cell-value metric-cell-value--warn">${escapeHtml(describeHttpError(res, 'Ошибка выполнения'))}</span></div>`;
-      risksEl.hidden = true;
-      return;
-    }
-
-    const data = res.data || {};
-    if (data.ok === false || data.error) {
-      metricsEl.innerHTML = `<div class="metric-cell"><span class="metric-cell-label">Ошибка</span><span class="metric-cell-value metric-cell-value--warn">${escapeHtml(prettyText(data.error || 'План завершился с ошибкой'))}</span></div>`;
-      risksEl.hidden = true;
-      refreshDashboard(true);
-      return;
-    }
-    if (data.dry_run && data.summary) {
-      const s = data.summary;
-      const riskyCount = countRiskySteps(data, s);
-      const cells = [
-        { label: 'Чтений / мутаций', value: `${s.read_calls_executed || 0} / ${s.mutations_planned || 0}` },
-        { label: 'Сумма операций', value: s.total_amount_minor ? formatRubFromMinor(s.total_amount_minor) : '0 ₽' },
-        { label: 'Подтверждение HITL', value: s.would_require_approval ? 'Потребуется при выполнении' : 'Не требуется', warn: s.would_require_approval }
-      ];
-      if (riskyCount !== null && riskyCount > 0) {
-        cells.push({ label: 'Рискованных шагов', value: formatInt(riskyCount), warn: true });
-      }
-      metricsEl.innerHTML = cells.map((c) => `
-        <div class="metric-cell">
-          <span class="metric-cell-label">${escapeHtml(c.label)}</span>
-          <span class="metric-cell-value${c.warn ? ' metric-cell-value--warn' : ''}">${escapeHtml(c.value)}</span>
-        </div>
-      `).join('');
-
-      const risks = [];
-      (data.planned_mutations || []).forEach((m) => (m.risk_reasons || []).forEach((r) => risks.push(r)));
-      if (risks.length > 0) {
-        risksEl.hidden = false;
-        risksEl.innerHTML = `<strong>Выявленные риски:</strong> ${[...new Set(risks.map(prettyText))].map((r) => `<span>• ${escapeHtml(r)}</span>`).join('')}`;
-      } else {
-        risksEl.hidden = true;
-      }
-    } else if (data.status === 'approval_required') {
-      metricsEl.innerHTML = `
-        <div class="metric-cell">
-          <span class="metric-cell-label">Статус</span>
-          <span class="metric-cell-value metric-cell-value--warn">Отправлено в HITL</span>
-        </div>
-        <div class="metric-cell">
-          <span class="metric-cell-label">ID заявки</span>
-          <span class="metric-cell-value">${escapeHtml(data.approval_id || '')}</span>
-        </div>
-        ${Array.isArray(data.risky_steps) && data.risky_steps.length ? `
-        <div class="metric-cell">
-          <span class="metric-cell-label">Рискованных шагов</span>
-          <span class="metric-cell-value metric-cell-value--warn">${escapeHtml(formatInt(data.risky_steps.length))}</span>
-        </div>` : ''}
-      `;
-      risksEl.hidden = true;
-    } else {
-      metricsEl.innerHTML = `
-        <div class="metric-cell">
-          <span class="metric-cell-label">Результат</span>
-          <span class="metric-cell-value metric-cell-value--ok">Успешно выполнено</span>
-        </div>
-      `;
-      risksEl.hidden = true;
-    }
-
+    setSandboxOutput('execute', renderExecuteHuman(res, dryRun, role), res.data);
     refreshDashboard(true);
   }
 
@@ -2230,6 +2704,22 @@
         return;
       }
 
+      // Docs anchors (TOC, help drawer): scroll within the docs page without touching the hash route.
+      const docAnchor = target.closest('[data-doc-anchor]');
+      if (docAnchor) {
+        e.preventDefault();
+        await goToDocAnchor(docAnchor.dataset.docAnchor);
+        return;
+      }
+
+      // Slide-over form drawers
+      const drawerOpener = target.closest('[data-open-drawer]');
+      if (drawerOpener) {
+        e.preventDefault();
+        openFormDrawer(drawerOpener.dataset.openDrawer);
+        return;
+      }
+
       // Navigation links
       const navLink = target.closest('[data-nav]');
       if (navLink) {
@@ -2260,15 +2750,19 @@
         } else if (act === 'close-demo-panel') {
           $('demo-result-panel').hidden = true;
         } else if (act === 'copy-mcp-url') {
-          await copyText($('home-mcp-url').value, 'MCP-адрес скопирован');
+          await copyText($('home-mcp-url').value, actionBtn);
         } else if (act === 'copy-connect-config') {
-          await copyText($('connect-config-code').textContent, 'Конфигурация скопирована');
+          await copyText($('connect-config-code').textContent, actionBtn);
         } else if (act === 'test-mcp-connection') {
           await testMcpConnection();
         } else if (act === 'copy-webhook-url') {
-          await copyText($('webhook-endpoint-url').value, 'URL вебхука скопирован');
+          await copyText($('webhook-endpoint-url').textContent.trim(), actionBtn);
         } else if (act === 'copy-issued-token') {
-          await copyText($('token-reveal-value').value, 'Токен агента скопирован');
+          await copyText($('token-reveal-value').value, actionBtn);
+        } else if (act === 'sandbox-refund-preset') {
+          state.sandboxMode = 'execute';
+          $('sandbox-plan-input').value = JSON.stringify(buildAdaptivePlanPreset('refund_hitl'), null, 2);
+          await switchView('sandbox');
         } else if (act === 'hide-token-banner') {
           $('token-reveal-banner').hidden = true;
           $('token-reveal-value').value = '';
@@ -2315,6 +2809,9 @@
             if ($('wh-sim-output')) { $('wh-sim-output').hidden = true; $('wh-sim-output').textContent = ''; }
             if ($('sandbox-search-output')) $('sandbox-search-output').hidden = true;
             if ($('sandbox-execute-output')) $('sandbox-execute-output').hidden = true;
+            ['sandbox-search-output', 'sandbox-execute-output'].forEach((id) => {
+              if ($(id)) delete $(id).dataset.hasResult;
+            });
             showToast('Стенд сброшен к исходному состоянию', 'ok');
             closeDrawers();
             await refreshDashboard();
@@ -2359,7 +2856,47 @@
       // Copy prompt buttons
       const promptBtn = target.closest('[data-copy-prompt]');
       if (promptBtn) {
-        await copyText(promptBtn.dataset.copyPrompt, 'Промпт скопирован');
+        await copyText(promptBtn.dataset.copyPrompt, promptBtn);
+        return;
+      }
+
+      // Copy code blocks (docs)
+      const copyFromBtn = target.closest('[data-copy-from]');
+      if (copyFromBtn) {
+        const src = $(copyFromBtn.dataset.copyFrom);
+        if (src) await copyText(src.value !== undefined && src.tagName !== 'PRE' ? src.value : src.textContent, copyFromBtn);
+        return;
+      }
+
+      // Segmented tabs: scenarios / access / webhooks / sandbox
+      const scenTab = target.closest('[data-scenarios-filter]');
+      if (scenTab) {
+        state.scenariosFilter = scenTab.dataset.scenariosFilter;
+        renderScenarios();
+        return;
+      }
+      const accessTab = target.closest('[data-access-tab]');
+      if (accessTab) {
+        state.accessTab = accessTab.dataset.accessTab;
+        renderAccess();
+        return;
+      }
+      const whTab = target.closest('[data-webhooks-tab]');
+      if (whTab) {
+        state.webhooksTab = whTab.dataset.webhooksTab;
+        renderWebhooks();
+        return;
+      }
+      const sbModeBtn = target.closest('[data-sandbox-mode]');
+      if (sbModeBtn) {
+        state.sandboxMode = sbModeBtn.dataset.sandboxMode;
+        renderSandboxControls();
+        return;
+      }
+      const resultTab = target.closest('[data-result-tab]');
+      if (resultTab) {
+        state.sandboxResultTab = resultTab.dataset.resultTab;
+        renderSandboxControls();
         return;
       }
 
@@ -2438,6 +2975,7 @@
         if (act) {
           const plan = { steps: [{ id: 'run', tool: act.name, arguments: {} }], return: ['run'] };
           $('sandbox-plan-input').value = JSON.stringify(plan, null, 2);
+          state.sandboxMode = 'execute';
           await switchView('sandbox');
         }
         return;
@@ -2598,8 +3136,17 @@
       $(id)?.addEventListener('input', (e) => {
         e.target.setCustomValidity('');
         e.target.setAttribute('aria-invalid', 'false');
+        const errEl = $(`${id.replace(/-rub$/, '')}-error`) || $(`${id}-error`);
+        if (errEl) errEl.hidden = true;
       });
     });
+
+    $('scenarios-search-input')?.addEventListener('input', (e) => {
+      state.scenariosQuery = e.target.value;
+      renderScenarios();
+    });
+
+    window.addEventListener('scroll', updateDocsToc, { passive: true });
 
     $('connect-agent-select')?.addEventListener('change', (e) => {
       state.connectAgentId = e.target.value;
@@ -2625,6 +3172,8 @@
       if (!cb) return;
       if (cb.checked) state.selectedRoleTools.add(cb.dataset.roleTool);
       else state.selectedRoleTools.delete(cb.dataset.roleTool);
+      const count = state.selectedRoleTools.size;
+      if ($('role-tool-count')) $('role-tool-count').textContent = count ? `выбрано: ${count}` : 'не ограничен';
     });
 
     $('policy-form')?.addEventListener('submit', async (e) => {
@@ -2640,6 +3189,7 @@
       if (res.ok) {
         if (notice) notice.hidden = true;
         showToast('Политика подтверждений сохранена', 'ok');
+        closeDrawers();
         await refreshDashboard();
       } else if (res.status === 401) {
         if (notice) notice.hidden = false;
@@ -2670,6 +3220,8 @@
           showToast('Сценарий сохранён', 'ok');
           $('action-name').value = '';
           $('action-description').value = '';
+          state.scenariosFilter = 'installed';
+          closeDrawers();
           await refreshDashboard();
         } else {
           showToast((res.data && res.data.error) || 'Ошибка сохранения сценария', 'error');
@@ -2709,6 +3261,11 @@
 
     $('create-agent-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!$('agent-name').value.trim()) {
+        $('agent-name').focus();
+        showToast('Укажите имя агента', 'error');
+        return;
+      }
       const agentLimit = validateRubField($('agent-max-rub'), { allowEmpty: true });
       if (!agentLimit.ok) return;
       const allow = $('agent-allow').value.split(',').map((s) => s.trim()).filter(Boolean);
@@ -2730,6 +3287,9 @@
           $('token-reveal-banner').hidden = false;
         }
         $('agent-name').value = '';
+        $('agent-max-rub').value = '';
+        state.accessTab = 'agents';
+        closeDrawers();
         showToast('Ключ агента выпущен', 'ok');
         await refreshDashboard();
       } else {
@@ -2739,6 +3299,11 @@
 
     $('create-role-form')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!$('role-name').value.trim() || !$('role-label').value.trim()) {
+        ($('role-name').value.trim() ? $('role-label') : $('role-name')).focus();
+        showToast('Укажите системное имя и название роли', 'error');
+        return;
+      }
       const methods = [...document.querySelectorAll('#role-methods-group input:checked')].map((i) => i.value);
       const roleLimit = validateRubField($('role-max-rub'), { allowEmpty: true });
       if (!roleLimit.ok) return;
@@ -2757,6 +3322,9 @@
         $('role-name').value = '';
         $('role-label').value = '';
         $('role-description').value = '';
+        $('role-max-rub').value = '';
+        state.accessTab = 'roles';
+        closeDrawers();
         showToast('Кастомная роль создана', 'ok');
         await refreshDashboard();
       } else {
@@ -2786,6 +3354,8 @@
         });
         if (res.ok) {
           showToast('Правило вебхука добавлено', 'ok');
+          state.webhooksTab = 'rules';
+          closeDrawers();
           await refreshDashboard();
         } else {
           showToast((res.data && res.data.error) || 'Требуется ключ администратора', 'error');
@@ -2868,6 +3438,7 @@
   }
 
   async function init() {
+    document.querySelectorAll('.btn-copy').forEach(prepareCopyButton);
     applySidebarCollapsed();
     bindEvents();
     const initialView = parseHashView();

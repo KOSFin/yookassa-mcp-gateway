@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>YooGate — Личный кабинет MCP-шлюза для ЮKassa</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%230A2540'/%3E%3Cpath d='M8.6 8l5.4 6.4L19.4 8' stroke='%23FFFFFF' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M14 14.4v6' stroke='%235CB8FF' stroke-width='2.6' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Onest:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -28,12 +29,21 @@
         </svg>
         <span class="brand-name">YooGate</span>
       </a>
-      <button type="button" class="icon-btn" data-action="open-settings" aria-label="Профиль и настройки стенда">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="12" cy="8.5" r="3.5" />
-          <path d="M5 19.5c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5" />
-        </svg>
-      </button>
+      <div class="mobile-bar-actions">
+        <button type="button" class="icon-btn" data-action="open-help" aria-label="Справка и термины">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6" />
+            <circle cx="12" cy="17" r="0.6" fill="currentColor" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" data-action="open-settings" aria-label="Профиль и настройки стенда">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="8.5" r="3.5" />
+            <path d="M5 19.5c0-3.3 3.1-5.5 7-5.5s7 2.2 7 5.5" />
+          </svg>
+        </button>
+      </div>
     </header>
 
     <div class="mobile-backdrop" id="mobile-backdrop" hidden></div>
@@ -173,7 +183,7 @@
           <button type="button" class="nav-group-btn" data-toggle-group="settings" data-default-nav="access" title="Настройки">
             <svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.830 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.820-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
             <span class="nav-group-label">Настройки</span>
             <svg class="nav-chevron" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -189,6 +199,15 @@
             </a>
           </div>
         </div>
+
+        <!-- Standalone: Документация -->
+        <a href="#docs" class="nav-group-btn nav-standalone" data-nav="docs" title="Документация">
+          <svg class="nav-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z" />
+            <path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z" />
+          </svg>
+          <span class="nav-group-label">Документация</span>
+        </a>
       </nav>
 
       <!-- Bottom Status + Demo Profile Trigger -->
@@ -213,19 +232,18 @@
       </div>
     </aside>
 
-    <!-- Right Workspace: ONE White Sheet + Quiet Footer on #F3F5F8 -->
+    <!-- Right Workspace: ONE White Sheet + Rich Footer on #F3F5F8 -->
     <div class="lk-stage">
       <main class="lk-sheet" id="main-content">
 
         <!-- 1. HOME -->
         <section class="view" id="view-home" data-view="home">
-          <!-- Creamy Test Shop Banner (#FDF8ED) -->
           <div class="notice-banner notice-banner--test" id="home-test-banner">
             <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
             <div class="notice-body">
               <div class="notice-title">Это тестовый стенд YooGate для MCP ЮKassa</div>
-              <p class="notice-text">Можно проверить 1-клик демо, репетицию возвратов через Dry-Run и подключить AI-клиент без риска реальных списаний. Ключи магазина остаются на сервере.</p>
-              <a href="#connect" class="notice-link-amber" data-nav="connect">Перейти к подключению</a>
+              <p class="notice-text">Здесь можно безопасно попробовать всё: реальные деньги не списываются, а ключи магазина хранятся только на сервере.</p>
+              <a href="#connect" class="notice-link-amber" data-nav="connect">Подключить AI-ассистента</a>
             </div>
             <button type="button" class="icon-btn notice-close" data-action="dismiss-test-banner" aria-label="Скрыть уведомление">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
@@ -236,66 +254,80 @@
           </div>
 
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">Обзор шлюза</h1>
-              <p class="page-subtitle" id="home-hero-subtitle">45 операций ЮKassa через 3 метаинструмента — экономия контекста и контроль рискованных шагов</p>
+              <p class="page-subtitle" id="home-hero-subtitle">YooGate безопасно подключает AI-ассистента к магазину ЮKassa: агент видит 3 простых инструмента вместо 45 операций, а возвраты и крупные суммы ждут вашего подтверждения.</p>
+              <div class="status-line" id="home-status-line">
+                <span class="status-line-item"><span class="status-dot status-dot--ok" id="home-status-mcp-dot"></span><span id="home-status-mcp">Official MCP: 9/9</span></span>
+                <span class="status-line-sep" aria-hidden="true">·</span>
+                <span class="status-line-item"><span class="status-dot status-dot--ok" id="home-status-rest-dot"></span><span id="home-status-rest">REST API v3: 36/36</span></span>
+              </div>
             </div>
             <div class="page-head-actions">
               <button type="button" class="btn btn-primary" data-action="quick-demo">Запустить демо</button>
             </div>
           </div>
 
-          <!-- Context Comparison & 1-Click Demo Scenarios -->
-          <div class="overview-grid">
-            <div class="flat-panel">
-              <div class="panel-head">
-                <h2 class="section-heading">Быстрые сценарии проверки</h2>
-                <span class="muted-meta">Выполняются безопасно в режиме Dry-Run</span>
+          <!-- 3 spacious KPI cells -->
+          <div class="kpi-strip">
+            <div class="kpi-item">
+              <div class="kpi-label">Сэкономлено за сессию</div>
+              <div class="kpi-value tabular" id="kpi-session-saved">0 ток.</div>
+              <div class="kpi-sub tabular" id="kpi-session-sub">0 запросов агента без полного каталога схем</div>
+            </div>
+            <div class="kpi-item">
+              <div class="kpi-label">Инструментов для агента</div>
+              <div class="kpi-value tabular" id="kpi-tools-ratio">45 → 3</div>
+              <div class="kpi-sub tabular" id="kpi-tools-sub">9 Official MCP · 36 REST API v3</div>
+            </div>
+            <div class="kpi-item">
+              <div class="kpi-label">
+                <span>Контроль HITL</span>
+                <button type="button" class="info-btn" data-tip="HITL" aria-label="Что такое HITL">i</button>
               </div>
-              <div class="demo-grid" role="group" aria-label="Сценарии живого демо">
-                <button type="button" class="demo-tile" data-demo="catalog_search">
-                  <span class="demo-tile-title">Поиск в каталоге</span>
-                  <span class="demo-tile-sub">search · фильтр по 45 операциям</span>
-                </button>
-                <button type="button" class="demo-tile" data-demo="refund_hitl_preview">
-                  <span class="demo-tile-title">Возврат 2 500 ₽ · HITL</span>
-                  <span class="demo-tile-sub">dry_run · проверка порога риска</span>
-                </button>
-                <button type="button" class="demo-tile" data-demo="payment_54fz_autopay">
-                  <span class="demo-tile-title">Автоплатёж · 54-ФЗ</span>
-                  <span class="demo-tile-sub">чек и сохранение способа оплаты</span>
-                </button>
-                <button type="button" class="demo-tile" data-demo="hybrid_batch_audit">
-                  <span class="demo-tile-title">Гибрид MCP + REST</span>
-                  <span class="demo-tile-sub">сверка платежей и настроек за 1 ход</span>
-                </button>
+              <div class="kpi-value" id="kpi-hitl-state">активен</div>
+              <div class="kpi-sub-row">
+                <span class="kpi-sub tabular" id="kpi-hitl-sub">от 1 000 ₽ · 0 ожидают</span>
+                <a href="#approvals" class="text-link" data-nav="approvals">Настроить</a>
               </div>
             </div>
+          </div>
 
-            <div class="flat-panel flat-panel--tinted">
-              <div class="compare-head">
-                <span class="compare-label">Объём схем на 1 ход LLM</span>
-                <span class="compare-delta tabular" id="hero-compare-pct">−98,3%</span>
-              </div>
-              <div class="compare-row">
-                <div class="compare-row-top">
-                  <span class="compare-name">Без шлюза (45 схем)</span>
-                  <span class="compare-val tabular" id="hero-naive-val">102 066 ток. · 322 КБ</span>
-                </div>
-                <div class="compare-track">
-                  <div class="compare-bar compare-bar--muted" style="width: 100%"></div>
-                </div>
-              </div>
-              <div class="compare-row">
-                <div class="compare-row-top">
-                  <span class="compare-name compare-name--strong">YooGate (3 метаинструмента)</span>
-                  <span class="compare-val compare-val--brand tabular" id="hero-gw-val">1 692 ток. · 4,9 КБ</span>
-                </div>
-                <div class="compare-track">
-                  <div class="compare-bar compare-bar--brand" id="hero-gw-bar" style="width: 3%"></div>
-                </div>
-              </div>
-              <p class="compare-foot tabular" id="hero-saved-foot">98,3% экономии · 100 374 ток. на каждом ходе агента</p>
+          <!-- Try without risk -->
+          <div class="section-block">
+            <div class="section-head-stack">
+              <h2 class="section-heading">Попробуйте без риска</h2>
+              <p class="muted-meta">Каждый пример запускает репетицию (Dry-Run): показывает сумму, экономию токенов и срабатывание защиты HITL без списания реальных денег.</p>
+            </div>
+            <div class="demo-grid" role="group" aria-label="Примеры без риска">
+              <button type="button" class="demo-tile" data-demo="catalog_search">
+                <span class="demo-tile-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5" /><line x1="20" y1="20" x2="15.8" y2="15.8" /></svg>
+                </span>
+                <span class="demo-tile-title">Найти методы оплаты</span>
+                <span class="demo-tile-sub">Агент ищет нужные операции, не загружая все 45 описаний</span>
+              </button>
+              <button type="button" class="demo-tile" data-demo="refund_hitl_preview">
+                <span class="demo-tile-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
+                </span>
+                <span class="demo-tile-title">Проверить возврат 2 500 ₽</span>
+                <span class="demo-tile-sub">Сумма выше порога — защита HITL попросит подтверждение</span>
+              </button>
+              <button type="button" class="demo-tile" data-demo="payment_54fz_autopay">
+                <span class="demo-tile-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><line x1="9" y1="8" x2="15" y2="8" /><line x1="9" y1="12" x2="15" y2="12" /></svg>
+                </span>
+                <span class="demo-tile-title">Платёж с чеком 54-ФЗ</span>
+                <span class="demo-tile-sub">Платёж 490 ₽, фискальный чек и сохранение карты</span>
+              </button>
+              <button type="button" class="demo-tile" data-demo="hybrid_batch_audit">
+                <span class="demo-tile-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="7" rx="1.5" /><rect x="14" y="4" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="18" height="6" rx="1.5" /></svg>
+                </span>
+                <span class="demo-tile-title">Сводка MCP + REST API</span>
+                <span class="demo-tile-sub">Платежи и настройки магазина одним запросом</span>
+              </button>
             </div>
           </div>
 
@@ -303,7 +335,7 @@
           <div class="demo-result-box" id="demo-result-panel" hidden>
             <div class="panel-head">
               <div>
-                <h3 class="section-heading" id="demo-result-title">Результат сценария</h3>
+                <h3 class="section-heading" id="demo-result-title">Результат примера</h3>
                 <p class="muted-meta" id="demo-result-subtitle"></p>
               </div>
               <div class="inline-row">
@@ -325,30 +357,31 @@
             </details>
           </div>
 
-          <!-- 3 Flat KPI Columns separated by crisp borders -->
-          <div class="kpi-strip">
-            <div class="kpi-item">
-              <div class="kpi-label">Сэкономлено за сессию</div>
-              <div class="kpi-value tabular" id="kpi-session-saved">0 ток.</div>
-              <div class="kpi-sub tabular" id="kpi-session-sub">0 раундов LLM без полного каталога схем</div>
+          <!-- Compact schema volume comparison strip -->
+          <div class="compare-strip" aria-label="Сравнение объёма описаний инструментов">
+            <div class="compare-strip-label">
+              <span class="compare-label">Объём описаний на каждый запрос агента</span>
+              <span class="muted-meta">Без шлюза модель каждый раз получает все 45 схем</span>
             </div>
-
-            <div class="kpi-item">
-              <div class="kpi-label">Инструментов в контексте</div>
-              <div class="kpi-value tabular" id="kpi-tools-ratio">45 → 3</div>
-              <div class="kpi-sub tabular" id="kpi-tools-sub">9 Official MCP · 36 REST API v3</div>
+            <div class="compare-strip-bars">
+              <div class="compare-row">
+                <div class="compare-row-top">
+                  <span class="compare-name">Без шлюза</span>
+                  <span class="compare-val tabular" id="hero-naive-val">102 066 ток.</span>
+                </div>
+                <div class="compare-track"><div class="compare-bar compare-bar--muted" style="width: 100%"></div></div>
+              </div>
+              <div class="compare-row">
+                <div class="compare-row-top">
+                  <span class="compare-name compare-name--strong">YooGate</span>
+                  <span class="compare-val compare-val--brand tabular" id="hero-gw-val">1 692 ток.</span>
+                </div>
+                <div class="compare-track"><div class="compare-bar compare-bar--brand" id="hero-gw-bar" style="width: 3%"></div></div>
+              </div>
             </div>
-
-            <div class="kpi-item">
-              <div class="kpi-label">
-                <span>Контроль операций</span>
-                <button type="button" class="info-btn" data-tip="HITL" aria-label="Что такое HITL">i</button>
-              </div>
-              <div class="kpi-value" id="kpi-hitl-state">HITL активен</div>
-              <div class="kpi-sub-row">
-                <span class="kpi-sub tabular" id="kpi-hitl-sub">Порог 1 000 ₽ · 0 ожидают</span>
-                <a href="#approvals" class="text-link" data-nav="approvals">Настроить</a>
-              </div>
+            <div class="compare-strip-result">
+              <span class="compare-delta tabular" id="hero-compare-pct">98,3%</span>
+              <span class="muted-meta">экономии</span>
             </div>
           </div>
 
@@ -358,7 +391,7 @@
           <div class="split-home">
             <div class="section-block">
               <div class="panel-head">
-                <h2 class="section-heading">Последние операции</h2>
+                <h2 class="section-heading">Последние действия</h2>
                 <a href="#logs" class="text-link" data-nav="logs">Весь журнал</a>
               </div>
               <div id="home-events-container"></div>
@@ -371,7 +404,7 @@
               <label class="field-label" for="home-mcp-url">Адрес MCP-сервера</label>
               <div class="copy-input-row">
                 <input type="text" id="home-mcp-url" class="input mono-input" readonly value="https://yookassa.ruka.me/mcp" />
-                <button type="button" class="btn btn-secondary" data-action="copy-mcp-url">Скопировать</button>
+                <button type="button" class="btn btn-secondary btn-copy" data-action="copy-mcp-url">Скопировать</button>
               </div>
               <div class="kv-list">
                 <div class="kv-row">
@@ -394,19 +427,57 @@
         <!-- 2. CONNECT -->
         <section class="view" id="view-connect" data-view="connect" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">Подключение MCP</h1>
               <p class="page-subtitle">Один адрес для любого MCP-клиента без передачи секретов ЮKassa в модель</p>
             </div>
           </div>
 
           <div class="connect-toolbar">
-            <div class="segmented" id="connect-client-tabs" role="tablist" aria-label="Выбор AI-клиента">
-              <button type="button" class="segmented-btn is-active" data-client="cursor" role="tab" aria-selected="true">Cursor</button>
-              <button type="button" class="segmented-btn" data-client="claude" role="tab" aria-selected="false">Claude Desktop</button>
-              <button type="button" class="segmented-btn" data-client="vscode" role="tab" aria-selected="false">VS Code</button>
-              <button type="button" class="segmented-btn" data-client="codex" role="tab" aria-selected="false">Codex CLI</button>
-              <button type="button" class="segmented-btn" data-client="python" role="tab" aria-selected="false">Python CLI</button>
+            <div class="segmented segmented--icons" id="connect-client-tabs" role="tablist" aria-label="Выбор AI-клиента">
+              <button type="button" class="segmented-btn is-active" data-client="cursor" role="tab" aria-selected="true">
+                <svg class="client-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <path d="M8 1 14.1 4.5v7L8 15 1.9 11.5v-7z" fill="#0A2540" />
+                  <path d="M8 1v7l6.1-3.5z" fill="#5B6B80" />
+                  <path d="M8 8v7l6.1-3.5v-7z" fill="#26384F" />
+                  <path d="M4.6 5.4 11 8.1 8.3 9 7.5 11.7z" fill="#FFFFFF" />
+                </svg>
+                <span>Cursor</span>
+              </button>
+              <button type="button" class="segmented-btn" data-client="claude" role="tab" aria-selected="false">
+                <svg class="client-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <g stroke="#D97757" stroke-width="1.7" stroke-linecap="round">
+                    <line x1="8" y1="1.6" x2="8" y2="14.4" />
+                    <line x1="1.6" y1="8" x2="14.4" y2="8" />
+                    <line x1="3.5" y1="3.5" x2="12.5" y2="12.5" />
+                    <line x1="12.5" y1="3.5" x2="3.5" y2="12.5" />
+                    <line x1="5.2" y1="2.2" x2="10.8" y2="13.8" />
+                    <line x1="10.8" y1="2.2" x2="5.2" y2="13.8" />
+                  </g>
+                </svg>
+                <span>Claude Desktop</span>
+              </button>
+              <button type="button" class="segmented-btn" data-client="vscode" role="tab" aria-selected="false">
+                <svg class="client-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <path fill="#0078D4" fill-rule="evenodd" d="M11.4 1.1 15 2.8v10.4l-3.6 1.7L5 9.1l-2.7 2.1L1 10.5v-5l1.3-.7L5 6.9zm0 3.6L7.5 8l3.9 3.3z" />
+                </svg>
+                <span>VS Code</span>
+              </button>
+              <button type="button" class="segmented-btn" data-client="codex" role="tab" aria-selected="false">
+                <svg class="client-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" aria-hidden="true">
+                  <rect x="1.2" y="2.2" width="13.6" height="11.6" rx="2.2" fill="#0A2540" />
+                  <path d="M4.2 6 6.4 8 4.2 10" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                  <line x1="7.8" y1="10.4" x2="11.6" y2="10.4" stroke="#5CB8FF" stroke-width="1.4" stroke-linecap="round" />
+                </svg>
+                <span>Codex CLI</span>
+              </button>
+              <button type="button" class="segmented-btn" data-client="python" role="tab" aria-selected="false">
+                <svg class="client-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                  <path fill="#3776AB" d="M7.9 1C5.4 1 5.5 2.1 5.5 2.1v1.2H8v.4H4.4S2.6 3.5 2.6 6.2c0 2.6 1.6 2.5 1.6 2.5h.9V7.5S5 5.9 6.6 5.9h2.6s1.5 0 1.5-1.4V2.5S10.9 1 7.9 1zM6.5 1.8a.47.47 0 1 1 0 .94.47.47 0 0 1 0-.94z" />
+                  <path fill="#E8B730" d="M8.1 15c2.5 0 2.4-1.1 2.4-1.1v-1.2H8v-.4h3.6s1.8.2 1.8-2.5c0-2.6-1.6-2.5-1.6-2.5h-.9v1.2s.1 1.6-1.5 1.6H6.8s-1.5 0-1.5 1.4v2S5.1 15 8.1 15zm1.4-.8a.47.47 0 1 1 0-.94.47.47 0 0 1 0 .94z" />
+                </svg>
+                <span>Python CLI</span>
+              </button>
             </div>
 
             <div class="connect-key-picker">
@@ -427,7 +498,7 @@
           </div>
 
           <div class="action-row">
-            <button type="button" class="btn btn-primary" data-action="copy-connect-config">Скопировать</button>
+            <button type="button" class="btn btn-primary btn-copy" data-action="copy-connect-config">Скопировать</button>
             <button type="button" class="btn btn-secondary" data-action="test-mcp-connection">Проверить связь</button>
             <a href="/skill" class="btn btn-outline" download="SKILL.md">Скачать SKILL.md</a>
           </div>
@@ -444,7 +515,7 @@
                   <div class="prompt-title">Сверка платежей и возвратов</div>
                   <div class="prompt-text">Покажи последние платежи и возвраты в ЮKassa, сверь статусы и выдели операции, ожидающие подтверждения.</div>
                 </div>
-                <button type="button" class="btn btn-secondary btn-sm" data-copy-prompt="Покажи последние платежи и возвраты в ЮKassa, сверь статусы и выдели операции, ожидающие подтверждения.">Скопировать</button>
+                <button type="button" class="btn btn-secondary btn-sm btn-copy" data-copy-prompt="Покажи последние платежи и возвраты в ЮKassa, сверь статусы и выдели операции, ожидающие подтверждения.">Скопировать</button>
               </div>
               <div class="prompt-item">
                 <div class="prompt-body">
@@ -454,7 +525,7 @@
                   </div>
                   <div class="prompt-text">Создай тестовый платёж в ЮKassa на 490 ₽ с фискальным чеком 54-ФЗ и флагом save_payment_method для повторных списаний.</div>
                 </div>
-                <button type="button" class="btn btn-secondary btn-sm" data-copy-prompt="Создай тестовый платёж в ЮKassa на 490 ₽ с фискальным чеком 54-ФЗ и флагом save_payment_method для повторных списаний.">Скопировать</button>
+                <button type="button" class="btn btn-secondary btn-sm btn-copy" data-copy-prompt="Создай тестовый платёж в ЮKassa на 490 ₽ с фискальным чеком 54-ФЗ и флагом save_payment_method для повторных списаний.">Скопировать</button>
               </div>
               <div class="prompt-item">
                 <div class="prompt-body">
@@ -464,7 +535,7 @@
                   </div>
                   <div class="prompt-text">Подготовь возврат на 2 500 ₽ по последнему успешному платежу: сначала выполни dry_run и покажи риски, без подтверждения оператором не проводи.</div>
                 </div>
-                <button type="button" class="btn btn-secondary btn-sm" data-copy-prompt="Подготовь возврат на 2 500 ₽ по последнему успешному платежу: сначала выполни dry_run и покажи риски, без подтверждения оператором не проводи.">Скопировать</button>
+                <button type="button" class="btn btn-secondary btn-sm btn-copy" data-copy-prompt="Подготовь возврат на 2 500 ₽ по последнему успешному платежу: сначала выполни dry_run и покажи риски, без подтверждения оператором не проводи.">Скопировать</button>
               </div>
             </div>
           </div>
@@ -473,47 +544,22 @@
         <!-- 3. APPROVALS -->
         <section class="view" id="view-approvals" data-view="approvals" hidden>
           <div class="page-head">
-            <div>
-              <h1 class="page-title">Подтверждения HITL</h1>
-              <p class="page-subtitle">Операторский контроль для возвратов, удалений и операций выше порога</p>
+            <div class="page-head-main">
+              <div class="title-with-info">
+                <h1 class="page-title">Подтверждения HITL</h1>
+                <button type="button" class="info-btn" data-tip="HITL" aria-label="Справка по HITL">i</button>
+              </div>
+              <p class="page-subtitle">Рискованные операции агента ждут здесь решения оператора и не выполняются автоматически</p>
             </div>
           </div>
 
-          <div class="section-block">
-            <div class="title-with-info">
-              <h2 class="section-heading">Политика подтверждений</h2>
-              <button type="button" class="info-btn" data-tip="HITL" aria-label="Справка по HITL">i</button>
-            </div>
-
-            <form id="policy-form" class="policy-form">
-              <label class="switch-label">
-                <input type="checkbox" id="policy-enabled-input" class="switch-input" />
-                <span class="switch-track" aria-hidden="true"></span>
-                <span class="switch-text">Требовать подтверждение (HITL)</span>
-              </label>
-
-              <div class="policy-threshold-field">
-                <label class="field-label" for="policy-threshold-rub">Порог суммы</label>
-                <div class="input-money-wrap">
-                  <input type="number" id="policy-threshold-rub" class="input tabular" min="0" step="any" inputmode="decimal" value="1000" required aria-describedby="policy-threshold-hint" />
-                  <span class="input-money-unit" aria-hidden="true">₽</span>
-                </div>
-              </div>
-
-              <button type="submit" class="btn btn-primary">Сохранить</button>
-            </form>
-            <p class="field-hint" id="policy-threshold-hint">Порог в рублях, можно с копейками (например, 999,50). Пустое значение не сохраняется.</p>
-
-            <div class="notice-banner notice-banner--test" id="policy-auth-notice" hidden>
-              <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
-              <div class="notice-body">
-                <div class="notice-text">Изменение политики требует ключа администратора (X-Admin-Key).</div>
-              </div>
-              <button type="button" class="btn btn-secondary btn-sm" data-action="open-settings">Войти как админ</button>
-            </div>
+          <div class="summary-row" id="policy-summary-row">
+            <span class="summary-row-text">
+              <span class="status-dot status-dot--ok" id="policy-summary-dot"></span>
+              <span id="policy-summary-text">Защита включена · порог от 1 000 ₽ · возвраты и отмены требуют одобрения</span>
+            </span>
+            <button type="button" class="btn btn-secondary btn-sm" data-open-drawer="policy-drawer">Настроить</button>
           </div>
-
-          <div class="sheet-divider"></div>
 
           <div class="section-block">
             <div class="panel-head">
@@ -530,92 +576,47 @@
         <!-- 4. SCENARIOS -->
         <section class="view" id="view-scenarios" data-view="scenarios" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">Сценарии</h1>
-              <p class="page-subtitle">Готовые составные операции из нескольких шагов за один вызов агента</p>
+              <p class="page-subtitle">Сценарий объединяет несколько шагов (например, найти платёж → проверить чек → оформить возврат) в одну готовую команду для агента. Сохраняется через <code>save_action</code> или устанавливается из пакета.</p>
+            </div>
+            <div class="page-head-actions">
+              <button type="button" class="btn btn-primary" data-open-drawer="scenario-drawer">+ Создать сценарий</button>
             </div>
           </div>
 
-          <div class="section-block">
-            <div class="panel-head">
-              <h2 class="section-heading">Пакеты для ЮKassa</h2>
-              <label class="checkbox-inline">
-                <input type="checkbox" id="scenarios-show-mock" />
-                <span>Показать локальные mock-паки</span>
-              </label>
+          <div class="tools-toolbar">
+            <div class="segmented" id="scenarios-filter-tabs" role="tablist" aria-label="Фильтр сценариев">
+              <button type="button" class="segmented-btn is-active" data-scenarios-filter="all" role="tab" aria-selected="true">Все</button>
+              <button type="button" class="segmented-btn" data-scenarios-filter="installed" role="tab" aria-selected="false">Установленные</button>
+              <button type="button" class="segmented-btn" data-scenarios-filter="available" role="tab" aria-selected="false">Доступные</button>
             </div>
-            <div class="packs-grid" id="scenarios-packs-grid"></div>
+            <div class="search-input-wrap">
+              <svg class="search-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <line x1="20" y1="20" x2="16.65" y2="16.65" />
+              </svg>
+              <input type="search" id="scenarios-search-input" class="input input-search" placeholder="Поиск сценария" />
+            </div>
+            <label class="checkbox-inline checkbox-quiet">
+              <input type="checkbox" id="scenarios-show-mock" />
+              <span>Показать mock-паки</span>
+            </label>
+            <span class="muted-meta tabular" id="scenarios-actions-count">0 сценариев</span>
           </div>
 
-          <div class="sheet-divider"></div>
-
-          <div class="section-block">
-            <div class="panel-head">
-              <h2 class="section-heading">Сохранённые сценарии</h2>
-              <span class="muted-meta tabular" id="scenarios-actions-count">0 сценариев</span>
-            </div>
-            <div id="scenarios-actions-container"></div>
-          </div>
-
-          <details class="dev-details">
-            <summary>Создать сценарий вручную (JSON)</summary>
-            <form id="create-action-form" class="dev-form">
-              <div class="form-grid-2">
-                <div class="field">
-                  <label class="field-label" for="action-name">Имя сценария</label>
-                  <input type="text" id="action-name" class="input mono-input" placeholder="yoo_quick_audit" required />
-                </div>
-                <div class="field">
-                  <label class="field-label" for="action-tags">Теги (через запятую)</label>
-                  <input type="text" id="action-tags" class="input" placeholder="Payments, Audit" />
-                </div>
-              </div>
-              <div class="field">
-                <label class="field-label" for="action-description">Описание</label>
-                <input type="text" id="action-description" class="input" placeholder="Получить статус платежа и связанные чеки" required />
-              </div>
-              <div class="form-grid-2">
-                <div class="field">
-                  <label class="field-label" for="action-schema">input_schema (JSON)</label>
-                  <textarea id="action-schema" class="textarea mono-input" rows="6">{
-  "type": "object",
-  "properties": {
-    "payment_id": { "type": "string" }
-  },
-  "required": ["payment_id"]
-}</textarea>
-                </div>
-                <div class="field">
-                  <label class="field-label" for="action-plan">plan (JSON, обязательно с return)</label>
-                  <textarea id="action-plan" class="textarea mono-input" rows="6">{
-  "steps": [
-    {
-      "id": "payment",
-      "tool": "yk_get_payment",
-      "arguments": { "id": { "$input": "payment_id" } }
-    }
-  ],
-  "return": ["payment"]
-}</textarea>
-                </div>
-              </div>
-              <div class="action-row">
-                <button type="submit" class="btn btn-primary">Сохранить сценарий</button>
-              </div>
-            </form>
-          </details>
+          <div id="scenarios-catalog"></div>
         </section>
 
         <!-- 5. TOOLS -->
         <section class="view" id="view-tools" data-view="tools" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">Инструменты</h1>
               <p class="page-subtitle">Единый каталог Official MCP и ЮKassa REST API v3</p>
             </div>
           </div>
 
-          <!-- Info Banner (#F4F6F9) -->
           <div class="notice-banner notice-banner--info">
             <span class="notice-icon notice-icon--info" aria-hidden="true">i</span>
             <div class="notice-body">
@@ -711,19 +712,51 @@
         <!-- 6. ACCESS & ROLES -->
         <section class="view" id="view-access" data-view="access" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <div class="title-with-info">
                 <h1 class="page-title">Доступ и роли</h1>
                 <button type="button" class="info-btn" data-tip="RBAC" aria-label="Справка по RBAC">i</button>
               </div>
-              <p class="page-subtitle">Разграничение прав и лимиты операций для AI-агентов</p>
+              <p class="page-subtitle">Каждый AI-агент получает свой ключ, роль и лимит суммы одной операции</p>
+            </div>
+            <div class="page-head-actions">
+              <button type="button" class="btn btn-primary" data-open-drawer="agent-drawer">+ Выпустить ключ</button>
+              <button type="button" class="btn btn-secondary" data-open-drawer="role-drawer">+ Новая роль</button>
             </div>
           </div>
 
-          <div class="section-block">
-            <h2 class="section-heading">Роли доступа</h2>
+          <div class="token-reveal" id="token-reveal-banner" hidden>
+            <div class="token-reveal-head">
+              <strong>Сохраните токен агента — повторно он показан не будет</strong>
+              <button type="button" class="btn btn-secondary btn-xs" data-action="hide-token-banner">Скрыть</button>
+            </div>
+            <div class="copy-input-row">
+              <input type="text" id="token-reveal-value" class="input mono-input" readonly />
+              <button type="button" class="btn btn-primary btn-sm btn-copy" data-action="copy-issued-token">Скопировать</button>
+            </div>
+          </div>
+
+          <div class="segmented" id="access-tabs" role="tablist" aria-label="Раздел доступа">
+            <button type="button" class="segmented-btn is-active" data-access-tab="agents" role="tab" aria-selected="true">Ключи агентов</button>
+            <button type="button" class="segmented-btn" data-access-tab="roles" role="tab" aria-selected="false">Роли и лимиты</button>
+          </div>
+
+          <div class="section-block" id="access-pane-agents">
+            <p class="muted-meta">Токен показывается один раз сразу после выпуска; в списке хранится только его SHA-256 хэш.</p>
+            <div id="agents-table-container"></div>
+          </div>
+
+          <div class="section-block" id="access-pane-roles" hidden>
+            <p class="muted-meta">Роль задаёт разрешённые методы, список инструментов и максимальную сумму одной операции.</p>
             <div class="table-wrap">
-              <table class="data-table">
+              <table class="data-table data-table--roles">
+                <colgroup>
+                  <col class="col-role" />
+                  <col class="col-methods" />
+                  <col class="col-limit" />
+                  <col class="col-save" />
+                  <col class="col-actions" />
+                </colgroup>
                 <thead>
                   <tr>
                     <th>Роль</th>
@@ -737,239 +770,140 @@
               </table>
             </div>
           </div>
-
-          <div class="sheet-divider"></div>
-
-          <div class="section-block">
-            <div class="panel-head">
-              <div>
-                <h2 class="section-heading">Ключи агентов</h2>
-                <p class="muted-meta">Токен отображается один раз сразу после выпуска</p>
-              </div>
-            </div>
-
-            <form id="create-agent-form" class="form-stack">
-              <div class="form-grid-3">
-                <div class="field">
-                  <label class="field-label" for="agent-name">Имя агента</label>
-                  <input type="text" id="agent-name" class="input" placeholder="support-bot" required />
-                </div>
-                <div class="field">
-                  <label class="field-label" for="agent-role">Роль</label>
-                  <select id="agent-role" class="select"></select>
-                </div>
-                <div class="field">
-                  <label class="field-label" for="agent-max-rub">Лимит операции</label>
-                  <div class="input-money-wrap">
-                    <input type="number" id="agent-max-rub" class="input tabular" min="0" step="any" inputmode="decimal" placeholder="Как у роли" />
-                    <span class="input-money-unit" aria-hidden="true">₽</span>
-                  </div>
-                </div>
-              </div>
-              <details class="sub-details">
-                <summary>Дополнительно: точечные allow / deny инструментов</summary>
-                <div class="form-grid-2 sub-details-body">
-                  <div class="field">
-                    <label class="field-label" for="agent-allow">Разрешить только (через запятую)</label>
-                    <input type="text" id="agent-allow" class="input mono-input" placeholder="yk_get_payments, get_me" />
-                  </div>
-                  <div class="field">
-                    <label class="field-label" for="agent-deny">Запретить (через запятую)</label>
-                    <input type="text" id="agent-deny" class="input mono-input" placeholder="post_payouts, delete_webhooks_webhook_id" />
-                  </div>
-                </div>
-              </details>
-              <div class="action-row">
-                <button type="submit" class="btn btn-primary">Выпустить ключ</button>
-              </div>
-            </form>
-
-            <div class="token-reveal" id="token-reveal-banner" hidden>
-              <div class="panel-head">
-                <strong>Сохраните токен агента — повторно он показан не будет</strong>
-                <button type="button" class="btn btn-secondary btn-xs" data-action="hide-token-banner">Скрыть</button>
-              </div>
-              <div class="copy-input-row">
-                <input type="text" id="token-reveal-value" class="input mono-input" readonly />
-                <button type="button" class="btn btn-primary btn-sm" data-action="copy-issued-token">Скопировать</button>
-              </div>
-            </div>
-
-            <div id="agents-table-container"></div>
-          </div>
-
-          <details class="dev-details">
-            <summary>Для разработчиков · Создать кастомную роль</summary>
-            <form id="create-role-form" class="dev-form">
-              <div class="form-grid-3">
-                <div class="field">
-                  <label class="field-label" for="role-name">Системное имя</label>
-                  <input type="text" id="role-name" class="input mono-input" placeholder="refund_reviewer" required />
-                </div>
-                <div class="field">
-                  <label class="field-label" for="role-label">Название</label>
-                  <input type="text" id="role-label" class="input" placeholder="Оператор возвратов" required />
-                </div>
-                <div class="field">
-                  <label class="field-label" for="role-max-rub">Лимит (пусто = без лимита)</label>
-                  <div class="input-money-wrap">
-                    <input type="number" id="role-max-rub" class="input tabular" min="0" step="any" inputmode="decimal" placeholder="500" />
-                    <span class="input-money-unit" aria-hidden="true">₽</span>
-                  </div>
-                </div>
-              </div>
-              <div class="field">
-                <label class="field-label" for="role-description">Описание</label>
-                <input type="text" id="role-description" class="input" placeholder="Чтение платежей и оформление ограниченных возвратов" />
-              </div>
-
-              <div class="field">
-                <span class="field-label">Разрешённые методы</span>
-                <div class="method-checks" id="role-methods-group">
-                  <label class="checkbox-inline"><input type="checkbox" value="GET" checked /> <span>GET</span></label>
-                  <label class="checkbox-inline"><input type="checkbox" value="POST" /> <span>POST</span></label>
-                  <label class="checkbox-inline"><input type="checkbox" value="PUT" /> <span>PUT</span></label>
-                  <label class="checkbox-inline"><input type="checkbox" value="PATCH" /> <span>PATCH</span></label>
-                  <label class="checkbox-inline"><input type="checkbox" value="DELETE" /> <span>DELETE</span></label>
-                  <label class="checkbox-inline"><input type="checkbox" value="MCP" checked /> <span>MCP</span></label>
-                </div>
-              </div>
-
-              <label class="checkbox-inline">
-                <input type="checkbox" id="role-can-save" />
-                <span>Разрешить сохранение сценариев (save_action)</span>
-              </label>
-
-              <div class="field">
-                <label class="field-label" for="role-tool-search">Ограничить список инструментов (опционально)</label>
-                <input type="search" id="role-tool-search" class="input" placeholder="Фильтр инструментов для выбора..." />
-                <div class="tool-picker" id="role-tool-picker"></div>
-              </div>
-
-              <div class="action-row">
-                <button type="submit" class="btn btn-primary">Создать роль</button>
-              </div>
-            </form>
-          </details>
         </section>
 
         <!-- 7. SANDBOX -->
         <section class="view" id="view-sandbox" data-view="sandbox" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">Песочница</h1>
-              <p class="page-subtitle">Проверка метаинструментов search и execute в реальном времени</p>
+              <p class="page-subtitle">Проверьте, что увидит и сделает агент: поиск операций и выполнение плана в режиме репетиции</p>
             </div>
           </div>
 
-          <div class="sandbox-grid">
-            <!-- Left: Search -->
-            <div class="flat-panel">
-              <div class="panel-head">
-                <h2 class="section-heading">Поиск (search)</h2>
-                <div class="segmented" id="sandbox-search-mode" role="tablist">
-                  <button type="button" class="segmented-btn is-active" data-search-mode="filter" role="tab" aria-selected="true">Фильтр</button>
-                  <button type="button" class="segmented-btn" data-search-mode="code" role="tab" aria-selected="false">Code Mode</button>
-                </div>
+          <div class="workspace" id="sandbox-workspace">
+            <div class="ws-toolbar">
+              <div class="segmented" id="sandbox-mode-tabs" role="tablist" aria-label="Режим песочницы">
+                <button type="button" class="segmented-btn" data-sandbox-mode="search" role="tab" aria-selected="false">Поиск (search)</button>
+                <button type="button" class="segmented-btn is-active" data-sandbox-mode="execute" role="tab" aria-selected="true">Выполнение (execute)</button>
               </div>
 
-              <form id="sandbox-search-form" class="form-stack">
-                <div id="sandbox-filter-fields" class="form-stack">
-                  <div class="field">
-                    <label class="field-label" for="sb-query">Запрос (regex по имени, пути, описанию)</label>
-                    <input type="text" id="sb-query" class="input mono-input" value="payment|refund" placeholder="payment|receipt" />
-                  </div>
-                  <div class="form-grid-2">
-                    <div class="field">
-                      <label class="field-label" for="sb-tag">Тег</label>
-                      <input type="text" id="sb-tag" class="input" placeholder="Payments" />
-                    </div>
-                    <div class="field">
-                      <label class="field-label" for="sb-method">Метод</label>
-                      <select id="sb-method" class="select">
-                        <option value="">Любой</option>
-                        <option value="MCP">MCP</option>
-                        <option value="GET">GET</option>
-                        <option value="POST">POST</option>
-                        <option value="DELETE">DELETE</option>
-                      </select>
-                    </div>
-                  </div>
-                  <div class="inline-checks">
-                    <label class="checkbox-inline">
-                      <input type="checkbox" id="sb-compact" checked />
-                      <span>compact</span>
-                      <button type="button" class="info-btn" data-tip="Compact" aria-label="Что такое compact">i</button>
-                    </label>
-                    <label class="checkbox-inline">
-                      <input type="checkbox" id="sb-schemas" />
-                      <span>include_schemas</span>
-                    </label>
-                  </div>
-                </div>
+              <div class="ws-role" id="sandbox-role-wrap">
+                <span class="ws-role-row">
+                  <label class="ws-role-label" for="sb-role">Роль симуляции</label>
+                  <select id="sb-role" class="select select-sm" aria-describedby="sb-role-note"></select>
+                </span>
+                <span class="ws-role-hint" id="sb-role-note">При репетиции проверяются реальные права выбранной роли</span>
+              </div>
 
-                <div id="sandbox-code-fields" class="form-stack" hidden>
-                  <div class="title-with-info">
-                    <label class="field-label" for="sb-code">Python-выражение (Monty sandbox)</label>
-                    <button type="button" class="info-btn" data-tip="Code Mode" aria-label="Что такое Code Mode">i</button>
-                  </div>
-                  <textarea id="sb-code" class="textarea mono-input" rows="4">[t["name"] for t in tools if t["source"] == "upstream_mcp"]</textarea>
-                  <div class="preset-chips">
-                    <button type="button" class="btn btn-secondary btn-xs" data-code-preset="mcp">Official MCP</button>
-                    <button type="button" class="btn btn-secondary btn-xs" data-code-preset="payments">Операции платежей</button>
-                  </div>
-                </div>
-
-                <div class="action-row">
-                  <button type="submit" class="btn btn-primary">Найти</button>
-                </div>
-              </form>
-
-              <div class="sandbox-output" id="sandbox-search-output" hidden>
-                <span id="sandbox-search-meta" class="muted-meta"></span>
-                <pre class="code-pre" id="sandbox-search-pre"></pre>
+              <div class="ws-cta">
+                <button type="submit" class="btn btn-primary btn-sm" form="sandbox-search-form" id="sandbox-search-cta">Найти</button>
+                <span class="ws-cta-group" id="sandbox-execute-cta">
+                  <button type="button" class="btn btn-primary btn-sm" data-action="sandbox-dry-run">Репетиция (Dry-Run)</button>
+                  <button type="button" class="btn btn-secondary btn-sm" data-action="sandbox-execute">Выполнить</button>
+                </span>
               </div>
             </div>
 
-            <!-- Right: Execute -->
-            <div class="flat-panel">
-              <div class="panel-head">
-                <h2 class="section-heading">Выполнение (execute)</h2>
-                <div>
-                  <label class="sr-only" for="sb-role">Роль</label>
-                  <select id="sb-role" class="select select-sm" aria-describedby="sb-role-note"></select>
+            <div class="ws-split">
+              <!-- Left: Input -->
+              <div class="ws-pane ws-pane--input">
+                <div class="ws-pane-head">
+                  <span class="ws-pane-title">Ввод</span>
+                  <span class="ws-pane-meta" id="sandbox-input-meta">План в Plan DSL (JSON), обязательно поле <code>return</code></span>
+                </div>
+
+                <!-- Search input -->
+                <form id="sandbox-search-form" class="ws-pane-body ws-form" hidden>
+                  <div class="segmented segmented--sm" id="sandbox-search-mode" role="tablist">
+                    <button type="button" class="segmented-btn is-active" data-search-mode="filter" role="tab" aria-selected="true">Фильтр</button>
+                    <button type="button" class="segmented-btn" data-search-mode="code" role="tab" aria-selected="false">Code Mode</button>
+                  </div>
+
+                  <div id="sandbox-filter-fields" class="form-stack">
+                    <div class="field">
+                      <label class="field-label" for="sb-query">Запрос (regex по имени, пути, описанию)</label>
+                      <input type="text" id="sb-query" class="input mono-input" value="payment|refund" placeholder="payment|receipt" />
+                    </div>
+                    <div class="form-grid-2">
+                      <div class="field">
+                        <label class="field-label" for="sb-tag">Тег</label>
+                        <input type="text" id="sb-tag" class="input" placeholder="Payments" />
+                      </div>
+                      <div class="field">
+                        <label class="field-label" for="sb-method">Метод</label>
+                        <select id="sb-method" class="select">
+                          <option value="">Любой</option>
+                          <option value="MCP">MCP</option>
+                          <option value="GET">GET</option>
+                          <option value="POST">POST</option>
+                          <option value="DELETE">DELETE</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div class="inline-checks">
+                      <label class="checkbox-inline">
+                        <input type="checkbox" id="sb-compact" checked />
+                        <span>compact</span>
+                        <button type="button" class="info-btn" data-tip="Compact" aria-label="Что такое compact">i</button>
+                      </label>
+                      <label class="checkbox-inline">
+                        <input type="checkbox" id="sb-schemas" />
+                        <span>include_schemas</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div id="sandbox-code-fields" class="form-stack" hidden>
+                    <div class="title-with-info">
+                      <label class="field-label" for="sb-code">Python-выражение (Monty sandbox)</label>
+                      <button type="button" class="info-btn" data-tip="Code Mode" aria-label="Что такое Code Mode">i</button>
+                    </div>
+                    <textarea id="sb-code" class="textarea mono-input code-textarea" rows="4" wrap="off" spellcheck="false">[t["name"] for t in tools if t["source"] == "upstream_mcp"]</textarea>
+                    <div class="preset-chips">
+                      <button type="button" class="btn btn-secondary btn-xs" data-code-preset="mcp">Official MCP</button>
+                      <button type="button" class="btn btn-secondary btn-xs" data-code-preset="payments">Операции платежей</button>
+                    </div>
+                  </div>
+                </form>
+
+                <!-- Execute input -->
+                <div class="ws-pane-body ws-editor-wrap" id="sandbox-execute-input">
+                  <div class="ws-presets" id="sandbox-execute-presets">
+                    <span class="sr-only">Пресеты плана</span>
+                    <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="refund_hitl" title="Возврат 2 500 ₽ с проверкой HITL">Возврат 2 500 ₽</button>
+                    <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="mcp_payments" title="Платежи и возвраты через Official MCP">Платежи MCP</button>
+                    <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="payment_54fz" title="Платёж 490 ₽ с чеком 54-ФЗ">Чек 54-ФЗ</button>
+                    <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="hybrid_audit" title="Гибрид Official MCP + REST API v3">MCP + REST</button>
+                  </div>
+                  <label class="sr-only" for="sandbox-plan-input">План в Plan DSL (JSON)</label>
+                  <textarea id="sandbox-plan-input" class="ws-editor" rows="18" wrap="off" spellcheck="false" autocomplete="off"></textarea>
                 </div>
               </div>
-              <p class="field-hint" id="sb-role-note">Сервер применяет роль из Bearer-токена агента.</p>
 
-              <div class="preset-chips" id="sandbox-execute-presets">
-                <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="mcp_payments">Платежи (MCP)</button>
-                <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="refund_hitl">Возврат 2 500 ₽ · HITL</button>
-                <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="payment_54fz">Платёж 54-ФЗ</button>
-                <button type="button" class="btn btn-secondary btn-xs" data-plan-preset="hybrid_audit">Гибрид MCP + REST</button>
-              </div>
-
-              <div class="field">
-                <div class="label-row">
-                  <label class="field-label" for="sandbox-plan-input">План в Plan DSL (JSON)</label>
-                  <span class="muted-meta">Обязательно поле <code>return</code></span>
+              <!-- Right: Result -->
+              <div class="ws-pane ws-pane--output">
+                <div class="ws-pane-head">
+                  <span class="ws-pane-title">Результат</span>
+                  <div class="segmented segmented--sm" id="sandbox-result-tabs" role="tablist" aria-label="Вид результата">
+                    <button type="button" class="segmented-btn is-active" data-result-tab="human" role="tab" aria-selected="true">Понятно</button>
+                    <button type="button" class="segmented-btn" data-result-tab="json" role="tab" aria-selected="false">JSON</button>
+                  </div>
                 </div>
-                <textarea id="sandbox-plan-input" class="textarea mono-input code-textarea" rows="16" wrap="off" spellcheck="false"></textarea>
-              </div>
-
-              <div class="action-row">
-                <button type="button" class="btn btn-primary" data-action="sandbox-dry-run">Репетиция (Dry-Run)</button>
-                <button type="button" class="info-btn" data-tip="Dry-Run" aria-label="Что такое Dry-Run">i</button>
-                <button type="button" class="btn btn-secondary" data-action="sandbox-execute">Выполнить</button>
-              </div>
-
-              <div class="sandbox-output" id="sandbox-execute-output" hidden>
-                <div class="metrics-strip" id="sandbox-impact-metrics"></div>
-                <div class="risk-box" id="sandbox-impact-risks" hidden></div>
-                <details class="code-details" open>
-                  <summary>Ответ шлюза (JSON)</summary>
-                  <pre class="code-pre" id="sandbox-execute-pre"></pre>
-                </details>
+                <div class="ws-pane-body ws-result">
+                  <div class="ws-empty" id="sandbox-result-empty">
+                    <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v16H5z" /><line x1="8.5" y1="9" x2="15.5" y2="9" /><line x1="8.5" y1="13" x2="13" y2="13" /></svg>
+                    <p id="sandbox-result-empty-text">Выберите пресет и нажмите «Репетиция (Dry-Run)»: здесь появится вердикт роли, сумма в рублях и статус HITL.</p>
+                  </div>
+                  <div class="sandbox-output" id="sandbox-search-output" hidden>
+                    <div class="ws-human" id="sandbox-search-human"></div>
+                    <pre class="ws-json" id="sandbox-search-pre" hidden></pre>
+                  </div>
+                  <div class="sandbox-output" id="sandbox-execute-output" hidden>
+                    <div class="ws-human" id="sandbox-execute-human"></div>
+                    <pre class="ws-json" id="sandbox-execute-pre" hidden></pre>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -978,106 +912,42 @@
         <!-- 8. WEBHOOKS -->
         <section class="view" id="view-webhooks" data-view="webhooks" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">Вебхуки</h1>
-              <p class="page-subtitle">Автоматический запуск сценариев по входящим событиям ЮKassa</p>
+              <p class="page-subtitle">Входящие уведомления <strong>от ЮKassa к YooGate</strong> (например, оплата <code>payment.succeeded</code> или возврат). Скопируйте адрес ниже и вставьте в ЛК ЮKassa → Интеграция → HTTP-уведомления — при событии шлюз автоматически запустит нужное правило.</p>
             </div>
           </div>
 
-          <div class="section-block">
-            <h2 class="section-heading">Адрес приёма уведомлений</h2>
-            <div class="copy-input-row">
-              <input type="text" id="webhook-endpoint-url" class="input mono-input" readonly value="https://yookassa.ruka.me/webhooks/yookassa" />
-              <button type="button" class="btn btn-secondary" data-action="copy-webhook-url">Скопировать</button>
-            </div>
-            <div class="webhook-security-row" id="webhook-security-status">
-              <span>Проверка источника: загрузка...</span>
-            </div>
-          </div>
-
-          <div class="sheet-divider"></div>
-
-          <div class="section-block">
-            <h2 class="section-heading">Правила обработки</h2>
-            <div id="webhooks-rules-container"></div>
-
-            <details class="dev-details">
-              <summary>Добавить правило вебхука</summary>
-              <form id="webhook-rule-form" class="dev-form">
-                <div class="form-grid-2">
-                  <div class="field">
-                    <label class="field-label" for="wh-event">Событие ЮKassa</label>
-                    <select id="wh-event" class="select">
-                      <option value="payment.succeeded">payment.succeeded</option>
-                      <option value="payment.waiting_for_capture">payment.waiting_for_capture</option>
-                      <option value="payment.canceled">payment.canceled</option>
-                      <option value="refund.succeeded">refund.succeeded</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label class="field-label" for="wh-action">Сценарий или инструмент</label>
-                    <input type="text" id="wh-action" class="input mono-input" placeholder="yk_get_payment" required />
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="field-label" for="wh-mapping">Маппинг аргументов (JSON)</label>
-                  <textarea id="wh-mapping" class="textarea mono-input" rows="3">{ "id": "object.id" }</textarea>
-                </div>
-                <label class="checkbox-inline">
-                  <input type="checkbox" id="wh-dry-run" checked />
-                  <span>Запускать в режиме репетиции (dry_run)</span>
-                </label>
-                <div class="action-row">
-                  <button type="submit" class="btn btn-primary">Сохранить правило</button>
-                </div>
-              </form>
-            </details>
-          </div>
-
-          <div class="sheet-divider"></div>
-
-          <div class="split-2">
-            <div class="section-block">
-              <h2 class="section-heading">Симулятор события</h2>
-              <p class="field-hint">Безопасно: запрос идёт в <code>POST /webhooks/simulate</code>, а не на боевой <code>/webhooks/yookassa</code>. Все подходящие правила выполняются только в режиме dry_run, без списаний и без обхода проверки CIDR. Нужен ключ администратора.</p>
-              <div class="notice-banner notice-banner--test" id="wh-sim-auth-notice" hidden>
-                <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
-                <div class="notice-body">
-                  <div class="notice-text">Симулятор вебхуков доступен только администратору (X-Admin-Key).</div>
-                </div>
-                <button type="button" class="btn btn-secondary btn-sm" data-action="open-settings">Войти как админ</button>
+          <div class="endpoint-row">
+            <div class="endpoint-main">
+              <span class="field-label">Адрес для HTTP-уведомлений</span>
+              <div class="endpoint-url-line">
+                <code class="url-chip" id="webhook-endpoint-url">https://yookassa.ruka.me/webhooks/yookassa</code>
+                <button type="button" class="btn btn-secondary btn-sm btn-copy" data-action="copy-webhook-url">Скопировать</button>
               </div>
-              <form id="webhook-sim-form" class="form-stack">
-                <div class="field">
-                  <label class="field-label" for="wh-sim-payload">Payload уведомления (JSON)</label>
-                  <textarea id="wh-sim-payload" class="textarea mono-input code-textarea" rows="7" wrap="off" spellcheck="false">{
-  "type": "notification",
-  "event": "payment.succeeded",
-  "object": {
-    "id": "2d9f8a10-000f-5000-a000-1890demo0001",
-    "status": "succeeded",
-    "amount": { "value": "1490.00", "currency": "RUB" }
-  }
-}</textarea>
-                </div>
-                <div class="action-row">
-                  <button type="submit" class="btn btn-primary">Симулировать (dry_run)</button>
-                </div>
-              </form>
-              <pre class="code-pre" id="wh-sim-output" hidden></pre>
+              <div class="webhook-security-row" id="webhook-security-status">
+                <span>Проверка источника: загрузка...</span>
+              </div>
             </div>
-
-            <div class="section-block">
-              <h2 class="section-heading">Журнал доставок</h2>
-              <div id="webhooks-deliveries-container"></div>
+            <div class="endpoint-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-open-drawer="webhook-rule-drawer">+ Новое правило</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-open-drawer="webhook-sim-drawer">Тест уведомления</button>
             </div>
           </div>
+
+          <div class="segmented" id="webhooks-tabs" role="tablist" aria-label="Раздел вебхуков">
+            <button type="button" class="segmented-btn is-active" data-webhooks-tab="rules" role="tab" aria-selected="true">Правила</button>
+            <button type="button" class="segmented-btn" data-webhooks-tab="log" role="tab" aria-selected="false">Журнал событий</button>
+          </div>
+
+          <div id="webhooks-rules-container"></div>
+          <div id="webhooks-deliveries-container" hidden></div>
         </section>
 
         <!-- 9. LOGS -->
         <section class="view" id="view-logs" data-view="logs" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">Журнал операций</h1>
               <p class="page-subtitle">История вызовов шлюза и фактическая экономия токенов</p>
             </div>
@@ -1096,43 +966,60 @@
           </details>
         </section>
 
-        <!-- 10. ABOUT GATEWAY & OPENAPI (Flat Key-Value like "О магазине") -->
+        <!-- 10. ABOUT GATEWAY & OPENAPI -->
         <section class="view" id="view-about" data-view="about" hidden>
           <div class="page-head">
-            <div>
+            <div class="page-head-main">
               <h1 class="page-title">О шлюзе и OpenAPI</h1>
               <p class="page-subtitle">Параметры подключения к ЮKassa и состояние спецификации</p>
             </div>
           </div>
 
-          <div class="about-kv-block">
-            <div class="about-kv">
-              <div class="about-kv-label">Адрес MCP-шлюза</div>
-              <div class="about-kv-val mono-val" id="about-mcp-url">https://yookassa.ruka.me/mcp</div>
-            </div>
-            <div class="about-kv">
-              <div class="about-kv-label">shopId</div>
-              <div class="about-kv-val tabular" id="about-shop-id">1551443</div>
-            </div>
-            <div class="about-kv">
-              <div class="about-kv-label">Способ подключения к ЮKassa</div>
-              <div class="about-kv-val">Official MCP (mcp.yookassa.ru/hackathon) + REST API v3</div>
-            </div>
-            <div class="about-kv">
-              <div class="about-kv-label">Спецификация OpenAPI</div>
-              <div class="about-kv-val mono-val" id="about-spec-hash">specs/yookassa.yaml</div>
-            </div>
-            <div class="about-kv">
-              <div class="about-kv-label">Состав каталога</div>
-              <div class="about-kv-val tabular" id="about-catalog-counts">9 Official MCP · 36 REST API v3</div>
-            </div>
-            <div class="about-kv">
-              <div class="about-kv-label">Последнее обновление каталога</div>
-              <div class="about-kv-val tabular" id="about-last-reload">—</div>
+          <div class="notice-banner notice-banner--info">
+            <span class="notice-icon notice-icon--info" aria-hidden="true">i</span>
+            <div class="notice-body">
+              <div class="notice-text">Раздел для разработчика и администратора интеграции. В self-hosted режиме спецификацию обновляет интегратор, при встраивании в ЮKassa — команда платформы; обычному мерчанту менять здесь ничего не нужно.</div>
             </div>
           </div>
 
-          <div class="sheet-divider"></div>
+          <div class="kv-table">
+            <div class="kv-table-row">
+              <div class="kv-table-key">Официальный MCP</div>
+              <div class="kv-table-val" id="about-mcp-official">mcp.yookassa.ru/hackathon · 9 инструментов</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">REST API v3</div>
+              <div class="kv-table-val" id="about-rest-status">36 методов</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">OpenAPI-источник</div>
+              <div class="kv-table-val mono-val">specs/yookassa.yaml</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">SHA-256 версия</div>
+              <div class="kv-table-val mono-val" id="about-spec-hash">—</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">Автообновление watcher</div>
+              <div class="kv-table-val tabular" id="about-last-reload">—</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">Режим стенда</div>
+              <div class="kv-table-val" id="about-mode">Демо · тестовый магазин</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">Состав каталога</div>
+              <div class="kv-table-val tabular" id="about-catalog-counts">9 Official MCP · 36 REST API v3</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">Адрес MCP-шлюза</div>
+              <div class="kv-table-val mono-val" id="about-mcp-url">https://yookassa.ruka.me/mcp</div>
+            </div>
+            <div class="kv-table-row">
+              <div class="kv-table-key">shopId</div>
+              <div class="kv-table-val tabular" id="about-shop-id">1551443</div>
+            </div>
+          </div>
 
           <div class="section-block">
             <h2 class="section-heading">Управление каталогом</h2>
@@ -1144,29 +1031,271 @@
           </div>
         </section>
 
+        <!-- 11. DOCS -->
+        <section class="view" id="view-docs" data-view="docs" hidden>
+          <div class="docs-layout">
+            <article class="docs-article" id="docs-article">
+              <header class="docs-header">
+                <span class="docs-eyebrow">Документация</span>
+                <h1 class="page-title">YooGate для MCP ЮKassa</h1>
+                <p class="docs-lead">Как подключить AI-ассистента к магазину ЮKassa через один безопасный адрес, что происходит внутри шлюза и как управлять доступом.</p>
+              </header>
+
+              <section class="docs-section" id="doc-how" data-doc-section>
+                <h2>Как работает YooGate</h2>
+                <p>YooGate — MCP-шлюз между AI-агентом (Cursor, Claude, VS Code, Codex) и ЮKassa. Он собирает в один каталог 9 инструментов официального MCP ЮKassa и 36 операций REST API v3, но показывает модели всего <strong>3 метаинструмента</strong>: <code>search</code>, <code>execute</code> и <code>save_action</code>.</p>
+                <table class="docs-table">
+                  <thead>
+                    <tr><th></th><th>Прямое подключение</th><th>Через YooGate</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td>Описаний в контексте модели</td><td>45 схем, ~102 тыс. токенов на каждый запрос</td><td>3 инструмента, ~1,7 тыс. токенов</td></tr>
+                    <tr><td>Ключи магазина</td><td>Передаются в конфиг клиента</td><td>Остаются только на сервере</td></tr>
+                    <tr><td>Возвраты и крупные суммы</td><td>Выполняются сразу</td><td>Ждут подтверждения оператора (HITL)</td></tr>
+                    <tr><td>Права агента</td><td>Полный доступ ключа</td><td>Роль, лимит суммы и список инструментов</td></tr>
+                  </tbody>
+                </table>
+                <p>Агент сначала ищет нужную операцию через <code>search</code>, затем отправляет декларативный план в <code>execute</code>. Шлюз проверяет права и суммы, при необходимости ставит план в очередь подтверждений и только после этого вызывает ЮKassa.</p>
+              </section>
+
+              <section class="docs-section" id="doc-quickstart" data-doc-section>
+                <h2>Быстрый старт за 1 минуту</h2>
+                <ol class="docs-steps">
+                  <li>Скопируйте адрес MCP-сервера: <code class="docs-mcp-url">https://yookassa.ruka.me/mcp</code>.</li>
+                  <li>Добавьте его в конфиг клиента (пример для Cursor ниже, остальные — в разделе <a href="#connect" data-nav="connect" class="text-link">Подключение MCP</a>).</li>
+                  <li>Скачайте <a href="/skill" download="SKILL.md" class="text-link">SKILL.md</a> и положите рядом с проектом — агент поймёт, как правильно пользоваться шлюзом.</li>
+                </ol>
+                <div class="docs-code">
+                  <div class="docs-code-head">
+                    <span class="docs-code-file">~/.cursor/mcp.json</span>
+                    <button type="button" class="btn btn-secondary btn-xs btn-copy" data-copy-from="docs-code-cursor">Скопировать</button>
+                  </div>
+                  <pre class="docs-code-pre" id="docs-code-cursor">{
+  "mcpServers": {
+    "yookassa-yoogate": {
+      "url": "https://yookassa.ruka.me/mcp"
+    }
+  }
+}</pre>
+                </div>
+                <div class="docs-code">
+                  <div class="docs-code-head">
+                    <span class="docs-code-file">claude_desktop_config.json</span>
+                    <button type="button" class="btn btn-secondary btn-xs btn-copy" data-copy-from="docs-code-claude">Скопировать</button>
+                  </div>
+                  <pre class="docs-code-pre" id="docs-code-claude">{
+  "mcpServers": {
+    "yookassa-yoogate": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://yookassa.ruka.me/mcp"]
+    }
+  }
+}</pre>
+                </div>
+                <div class="docs-callout docs-callout--tip">
+                  <strong>VS Code</strong>
+                  <p>Создайте <code>.vscode/mcp.json</code> с блоком <code>"servers"</code> и <code>"type": "http"</code>. Для ограниченного доступа выпустите ключ агента в разделе «Доступ и роли» и добавьте заголовок <code>Authorization: Bearer …</code>.</p>
+                </div>
+              </section>
+
+              <section class="docs-section" id="doc-mcp-rest" data-doc-section>
+                <h2>Official MCP и REST API v3</h2>
+                <p>Официальный MCP ЮKassa даёт 9 готовых инструментов для основных операций. REST API v3 расширяет их до полного набора: двухстадийные платежи, выплаты, сделки, вебхуки, настройки магазина.</p>
+                <table class="docs-table">
+                  <thead>
+                    <tr><th>Official MCP (9)</th><th>Аналог в REST API v3</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td><code>yk_create_payment</code></td><td><code>post_payments</code></td></tr>
+                    <tr><td><code>yk_get_payment</code></td><td><code>get_payments_payment_id</code></td></tr>
+                    <tr><td><code>yk_get_payments</code></td><td><code>get_payments</code></td></tr>
+                    <tr><td><code>yk_create_invoice</code></td><td><code>post_invoices</code></td></tr>
+                    <tr><td><code>yk_get_invoice</code></td><td><code>get_invoices_invoice_id</code></td></tr>
+                    <tr><td><code>yk_create_refund</code></td><td><code>post_refunds</code></td></tr>
+                    <tr><td><code>yk_get_refunds</code></td><td><code>get_refunds</code></td></tr>
+                    <tr><td><code>yk_get_refund</code></td><td><code>get_refunds_refund_id</code></td></tr>
+                    <tr><td><code>yk_get_receipts</code></td><td><code>get_receipts</code></td></tr>
+                  </tbody>
+                </table>
+                <p>Ещё <strong>27 методов</strong> доступны только через REST: <code>capture</code> и <code>cancel</code> платежа, сохранённые способы оплаты, чеки, сделки, выплаты, СБП-банки, персональные данные, вебхуки, <code>GET /me</code> и платёжные ссылки.</p>
+                <div class="docs-callout">
+                  <strong>Автоматическая совместимость с разными версиями MCP-сервера</strong>
+                  <p>Списки платежей и возвратов могут публиковаться как <code>yk_get_payments</code> / <code>yk_get_refunds</code> или с суффиксом <code>*_list</code>. Шлюз сам подбирает имя, которое отдаёт подключённый MCP-сервер; в каталоге REST им соответствуют <code>get_payments</code> и <code>get_refunds</code>.</p>
+                </div>
+              </section>
+
+              <section class="docs-section" id="doc-openapi" data-doc-section>
+                <h2>OpenAPI и автообновление</h2>
+                <p>Каталог REST-операций компилируется из официальной спецификации ЮKassa <code>specs/yookassa.yaml</code> (OpenAPI 3). Это описание самой ЮKassa, а не FastAPI-схема шлюза: агент работает с настоящими методами платёжного API, а не с внутренними ручками YooGate.</p>
+                <ul class="docs-list">
+                  <li><strong>SHA-256.</strong> Для каждой версии спецификации считается хэш — его видно в разделе «О шлюзе и OpenAPI».</li>
+                  <li><strong>ETag / 304.</strong> Watcher периодически опрашивает источник с заголовками <code>If-None-Match</code>; при ответе <code>304 Not Modified</code> или совпадении хэша перекомпиляции нет.</li>
+                  <li><strong>Overlay.</strong> Недостающий метод можно добавить поверх базовой спецификации на лету, без правки YAML и без перезапуска.</li>
+                </ul>
+                <div class="docs-callout docs-callout--tip">
+                  <strong>Кто обновляет спецификацию</strong>
+                  <p>В self-hosted режиме — интегратор, при встраивании в ЮKassa — команда платформы. Мерчанту ничего делать не нужно.</p>
+                </div>
+              </section>
+
+              <section class="docs-section" id="doc-security" data-doc-section>
+                <h2>Безопасность и роли (RBAC + HITL)</h2>
+                <ul class="docs-list">
+                  <li><strong>Изоляция ключей.</strong> ShopID и SecretKey хранятся только на сервере; модель их никогда не видит.</li>
+                  <li><strong>SHA-256 токены.</strong> Ключи агентов показываются один раз, в базе хранится только хэш.</li>
+                  <li><strong>RBAC.</strong> Роль ограничивает методы (GET, POST, MCP…), список инструментов и лимит суммы одной операции.</li>
+                  <li><strong>Runtime-проверка сумм.</strong> Сумма считается по фактическим аргументам каждого шага, включая значения из предыдущих шагов.</li>
+                  <li><strong>HITL и защита от TOCTOU.</strong> Рискованный план получает хэш; после одобрения выполняется ровно тот же план, атомарно и один раз.</li>
+                  <li><strong>DuplicateGuard и Idempotence-Key.</strong> Повтор одинаковой мутации блокируется, ключ идемпотентности подставляется автоматически.</li>
+                  <li><strong>Dry-Run.</strong> Репетиция выполняет только чтения, а мутации симулирует и показывает сумму и флаги риска.</li>
+                </ul>
+                <div class="docs-callout docs-callout--warn">
+                  <strong>Пример</strong>
+                  <p>Роль «Поддержка» с лимитом 500 ₽ не сможет оформить возврат 2 500 ₽, а «Аналитик» не выполнит ни одного POST-запроса. Проверьте это в <a href="#sandbox" data-nav="sandbox" class="text-link">Песочнице</a>, выбрав роль симуляции.</p>
+                </div>
+              </section>
+
+              <section class="docs-section" id="doc-webhooks" data-doc-section>
+                <h2>Входящие вебхуки ЮKassa</h2>
+                <p>ЮKassa присылает HTTP-уведомления о событиях (<code>payment.succeeded</code>, <code>refund.succeeded</code> и др.). Шлюз проверяет, что запрос пришёл из сетей ЮKassa (CIDR) и, при настройке, сверяет подпись, а затем запускает подходящее правило.</p>
+                <ol class="docs-steps">
+                  <li>Откройте раздел <a href="#webhooks" data-nav="webhooks" class="text-link">Вебхуки</a> и скопируйте адрес <code>…/webhooks/yookassa</code>.</li>
+                  <li>В ЛК ЮKassa перейдите в «Интеграция» → «HTTP-уведомления» и вставьте адрес.</li>
+                  <li>Создайте правило: событие → сценарий или инструмент, при необходимости в режиме репетиции.</li>
+                </ol>
+                <div class="docs-callout docs-callout--tip">
+                  <strong>Безопасный тест</strong>
+                  <p>Кнопка «Тест уведомления» отправляет пример в <code>/webhooks/simulate</code>: все правила выполняются только как dry_run.</p>
+                </div>
+              </section>
+
+              <section class="docs-section" id="doc-54fz" data-doc-section>
+                <h2>Чеки 54-ФЗ и автоплатежи</h2>
+                <p>Сценарий «платёж и чек одновременно»: при создании платежа передайте блок <code>receipt</code> с покупателем и позициями — ЮKassa сформирует фискальный чек автоматически. Флаг <code>save_payment_method</code> сохраняет способ оплаты для следующих списаний.</p>
+                <div class="docs-code">
+                  <div class="docs-code-head">
+                    <span class="docs-code-file">execute · post_payments</span>
+                    <button type="button" class="btn btn-secondary btn-xs btn-copy" data-copy-from="docs-code-54fz">Скопировать</button>
+                  </div>
+                  <pre class="docs-code-pre" id="docs-code-54fz">{
+  "amount": { "value": "490.00", "currency": "RUB" },
+  "capture": true,
+  "save_payment_method": true,
+  "receipt": {
+    "customer": { "email": "buyer@example.com" },
+    "items": [{
+      "description": "Подписка на сервис (1 мес.)",
+      "quantity": 1,
+      "amount": { "value": "490.00", "currency": "RUB" },
+      "vat_code": 1,
+      "payment_mode": "full_payment",
+      "payment_subject": "service"
+    }]
+  }
+}</pre>
+                </div>
+                <p>После успешной оплаты в ответе появится <code>payment_method.id</code>. Следующий платёж создаётся с <code>payment_method_id</code> — без участия покупателя.</p>
+              </section>
+
+              <section class="docs-section" id="doc-video" data-doc-section>
+                <h2>Видео-гайды и скринкасты</h2>
+                <p>Короткие записи экрана с основными сценариями.</p>
+                <div class="video-grid">
+                  <figure class="video-card">
+                    <div class="video-frame">
+                      <img data-src="/assets/media/demo-hitl.gif" alt="Скринкаст: возврат 2 500 ₽ и подтверждение HITL" hidden />
+                      <div class="video-fallback">
+                        <span class="video-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg></span>
+                        <span class="video-fallback-text">Скринкаст скоро появится</span>
+                      </div>
+                    </div>
+                    <figcaption><strong>Возврат и HITL</strong><span>Агент готовит возврат, оператор одобряет</span></figcaption>
+                  </figure>
+                  <figure class="video-card">
+                    <div class="video-frame">
+                      <img data-src="/assets/media/demo-sandbox-rbac.gif" alt="Скринкаст: песочница и симуляция ролей RBAC" hidden />
+                      <div class="video-fallback">
+                        <span class="video-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg></span>
+                        <span class="video-fallback-text">Скринкаст скоро появится</span>
+                      </div>
+                    </div>
+                    <figcaption><strong>Песочница и роли</strong><span>Одна репетиция под тремя ролями</span></figcaption>
+                  </figure>
+                  <figure class="video-card">
+                    <div class="video-frame">
+                      <img data-src="/assets/media/demo-connect.gif" alt="Скринкаст: подключение клиента MCP" hidden />
+                      <div class="video-fallback">
+                        <span class="video-play" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M8 5.5v13l10.5-6.5z" fill="currentColor" /></svg></span>
+                        <span class="video-fallback-text">Скринкаст скоро появится</span>
+                      </div>
+                    </div>
+                    <figcaption><strong>Подключение за минуту</strong><span>Cursor, Claude Desktop и SKILL.md</span></figcaption>
+                  </figure>
+                </div>
+              </section>
+            </article>
+
+            <aside class="docs-toc" aria-label="Содержание">
+              <div class="docs-toc-title">Содержание</div>
+              <nav class="docs-toc-list" id="docs-toc">
+                <a href="#docs" data-doc-anchor="doc-how" class="is-active">Как работает YooGate</a>
+                <a href="#docs" data-doc-anchor="doc-quickstart">Быстрый старт за 1 минуту</a>
+                <a href="#docs" data-doc-anchor="doc-mcp-rest">Official MCP и REST API v3</a>
+                <a href="#docs" data-doc-anchor="doc-openapi">OpenAPI и автообновление</a>
+                <a href="#docs" data-doc-anchor="doc-security">Безопасность и роли</a>
+                <a href="#docs" data-doc-anchor="doc-webhooks">Входящие вебхуки ЮKassa</a>
+                <a href="#docs" data-doc-anchor="doc-54fz">Чеки 54-ФЗ и автоплатежи</a>
+                <a href="#docs" data-doc-anchor="doc-video">Видео-гайды и скринкасты</a>
+              </nav>
+            </aside>
+          </div>
+        </section>
+
       </main>
 
-      <!-- Quiet Footer below the white sheet on #F3F5F8 -->
-      <footer class="lk-footer">
+      <!-- Rich Footer below the white sheet on #F3F5F8 -->
+      <footer class="lk-footer" id="lk-footer">
         <div class="lk-footer-left">
-          <div class="lk-footer-brand">YooGate MCP · Команда pencil</div>
-          <div class="lk-footer-meta">YooGate для MCP ЮKassa · MIT</div>
-          <div class="lk-footer-meta lk-footer-disclaimer">Независимый проект команды pencil для хакатона ЮKassa MCP · не является официальным сервисом ООО НКО «ЮМани».</div>
+          <div class="lk-footer-brand">
+            <svg class="brand-mark" viewBox="0 0 28 28" width="24" height="24" fill="none" aria-hidden="true">
+              <rect width="28" height="28" rx="7" fill="#0A2540" />
+              <path d="M8.6 8l5.4 6.4L19.4 8" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M14 14.4V20.4" stroke="#5CB8FF" stroke-width="2.6" stroke-linecap="round" />
+            </svg>
+            <span>YooGate <span class="lk-footer-brand-sub">для MCP ЮKassa</span></span>
+          </div>
+          <div class="footer-icons">
+            <a class="footer-icon" href="https://github.com/KOSFin/yookassa-mcp-gateway" target="_blank" rel="noopener noreferrer" title="Репозиторий GitHub" aria-label="Репозиторий GitHub">
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z" /></svg>
+            </a>
+            <a class="footer-icon" href="#docs" data-nav="docs" title="Документация" aria-label="Документация">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5z" /><path d="M20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z" /></svg>
+            </a>
+            <a class="footer-icon" href="/skill" download="SKILL.md" title="Скачать SKILL.md" aria-label="Скачать SKILL.md">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z" /><polyline points="14 3 14 8 19 8" /><line x1="9" y1="13" x2="15" y2="13" /><line x1="9" y1="17" x2="13" y2="17" /></svg>
+            </a>
+            <a class="footer-icon" href="/ready" target="_blank" rel="noopener noreferrer" title="Статус /ready" aria-label="Статус /ready">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 12 7.5 12 10 6 14 18 16.5 12 21 12" /></svg>
+            </a>
+          </div>
+          <p class="lk-footer-disclaimer">Независимый проект команды pencil для хакатона ЮKassa MCP. Не является официальным сервисом ООО НКО «ЮМани». Товарные знаки ЮKassa принадлежат их правообладателям.</p>
+          <p class="lk-footer-meta">© 2026 Команда pencil · лицензия MIT</p>
         </div>
         <div class="lk-footer-right">
           <div class="lk-footer-heading">Полезные ссылки</div>
-          <div class="lk-footer-links">
-            <a href="/skill" download="SKILL.md">SKILL.md</a>
-            <a href="https://github.com/KOSFin/yookassa-mcp-gateway" target="_blank" rel="noopener noreferrer">GitHub</a>
-            <a href="/ready" target="_blank" rel="noopener noreferrer">/ready</a>
-            <a href="#connect" data-nav="connect">Подключение MCP</a>
-          </div>
+          <ul class="lk-footer-links">
+            <li><a href="#docs" data-nav="docs">Документация</a></li>
+            <li><a href="#connect" data-nav="connect">Подключение MCP</a></li>
+            <li><a href="/skill" download="SKILL.md">SKILL.md</a></li>
+            <li><a href="https://github.com/KOSFin/yookassa-mcp-gateway" target="_blank" rel="noopener noreferrer">Репозиторий GitHub</a></li>
+            <li><a href="/ready" target="_blank" rel="noopener noreferrer">Статус /ready</a></li>
+          </ul>
         </div>
       </footer>
     </div>
   </div>
 
-  <!-- Floating Blue Help Button (48px, bottom-right) -->
+  <!-- Floating Blue Help Button (48px, bottom-right, desktop only) -->
   <button type="button" class="help-fab" data-action="open-help" title="Справка и термины" aria-label="Открыть справку и термины">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
@@ -1184,10 +1313,7 @@
         <p class="drawer-subtitle" id="drawer-subtitle"></p>
       </div>
       <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть панель">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
-          <line x1="6" y1="6" x2="18" y2="18" />
-          <line x1="18" y1="6" x2="6" y2="18" />
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
       </button>
     </div>
     <div class="drawer-tabs" id="drawer-tabs" hidden>
@@ -1205,10 +1331,7 @@
         <p class="drawer-subtitle" id="settings-profile-sub">Демо-профиль · Публичный доступ</p>
       </div>
       <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть настройки">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
-          <line x1="6" y1="6" x2="18" y2="18" />
-          <line x1="18" y1="6" x2="6" y2="18" />
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
       </button>
     </div>
     <div class="drawer-body">
@@ -1259,51 +1382,347 @@
     <div class="drawer-header">
       <div>
         <h2 class="drawer-title" id="help-title">Справка и термины</h2>
-        <p class="drawer-subtitle">Устройство YooGate MCP и горячие клавиши</p>
+        <p class="drawer-subtitle drawer-subtitle--plain">Разделы документации, горячие клавиши и словарь</p>
       </div>
       <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть справку">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
-          <line x1="6" y1="6" x2="18" y2="18" />
-          <line x1="18" y1="6" x2="6" y2="18" />
-        </svg>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
       </button>
     </div>
     <div class="drawer-body">
       <div class="drawer-section">
-        <h3 class="drawer-section-title">Горячие клавиши</h3>
-        <div class="shortcut-list">
-          <div class="shortcut-row"><kbd>[</kbd><span>Свернуть или развернуть левое меню</span></div>
-          <div class="shortcut-row"><kbd>/</kbd><span>Перейти к поиску по каталогу инструментов</span></div>
-          <div class="shortcut-row"><kbd>Esc</kbd><span>Закрыть выдвижную панель или подсказку</span></div>
+        <h3 class="drawer-section-title">Документация</h3>
+        <div class="help-links">
+          <button type="button" class="help-link" data-doc-anchor="doc-how">Как работает YooGate</button>
+          <button type="button" class="help-link" data-doc-anchor="doc-quickstart">Быстрый старт за 1 минуту</button>
+          <button type="button" class="help-link" data-doc-anchor="doc-mcp-rest">Official MCP и REST API v3</button>
+          <button type="button" class="help-link" data-doc-anchor="doc-openapi">OpenAPI и автообновление</button>
+          <button type="button" class="help-link" data-doc-anchor="doc-security">Безопасность и роли</button>
+          <button type="button" class="help-link" data-doc-anchor="doc-webhooks">Входящие вебхуки ЮKassa</button>
+          <button type="button" class="help-link" data-doc-anchor="doc-54fz">Чеки 54-ФЗ и автоплатежи</button>
+          <button type="button" class="help-link" data-doc-anchor="doc-video">Видео-гайды</button>
         </div>
       </div>
 
       <div class="drawer-section">
-        <h3 class="drawer-section-title">Основные термины</h3>
-        <div class="glossary-list">
-          <div class="glossary-item">
-            <strong>Official MCP и REST API v3</strong>
-            <p>Шлюз объединяет 9 инструментов официального MCP ЮKassa и 36 операций REST API v3 за тремя метаинструментами (search, execute, save_action), сокращая объём схем в контексте LLM на 98,3% (102 066 → 1 692 ток. на ход).</p>
-          </div>
-          <div class="glossary-item">
-            <strong>OpenAPI и Overlay</strong>
-            <p>Базовый каталог автоматически собирается из файла specs/yookassa.yaml. Overlay позволяет добавить новую ручку на лету без перезапуска сервиса.</p>
-          </div>
-          <div class="glossary-item">
-            <strong>HITL (подтверждение человеком)</strong>
-            <p>Возвраты, удаления и платежи выше заданного порога в рублях не выполняются автоматически, а попадают в очередь подтверждений оператором.</p>
-          </div>
-          <div class="glossary-item">
-            <strong>Dry-Run (репетиция плана)</strong>
-            <p>Безопасная проверка: операции чтения выполняются, а мутации симулируются с расчётом затронутых ID, суммы в рублях и флагов риска.</p>
-          </div>
-          <div class="glossary-item">
-            <strong>Чеки 54-ФЗ и автоплатежи</strong>
-            <p>При создании платежа можно передать фискальный чек (receipt) и флаг save_payment_method для последующих рекуррентных списаний.</p>
-          </div>
-        </div>
+        <h3 class="drawer-section-title">Горячие клавиши</h3>
+        <table class="shortcut-table">
+          <tbody>
+            <tr><td><kbd>Esc</kbd></td><td>Закрыть выдвижную панель или подсказку</td></tr>
+            <tr><td><kbd>/</kbd></td><td>Перейти к поиску по каталогу инструментов</td></tr>
+            <tr><td><kbd>[</kbd></td><td>Свернуть или развернуть левое меню</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="drawer-section">
+        <h3 class="drawer-section-title">Словарь терминов</h3>
+        <dl class="glossary-list">
+          <div class="glossary-item"><dt>HITL</dt><dd>Подтверждение человеком: возвраты, отмены и суммы выше порога ждут решения оператора.</dd></div>
+          <div class="glossary-item"><dt>Dry-Run</dt><dd>Репетиция плана: чтения выполняются, мутации только симулируются с расчётом суммы и рисков.</dd></div>
+          <div class="glossary-item"><dt>RBAC</dt><dd>Ролевой доступ: какие методы и инструменты доступны агенту и на какую сумму.</dd></div>
+          <div class="glossary-item"><dt>OpenAPI Overlay</dt><dd>Добавление недостающего REST-метода поверх спецификации ЮKassa без правки YAML.</dd></div>
+          <div class="glossary-item"><dt>Code Mode</dt><dd>Короткое Python-выражение в изолированной песочнице для нестандартной выборки из каталога.</dd></div>
+          <div class="glossary-item"><dt>54-ФЗ</dt><dd>Закон об онлайн-кассах: вместе с платежом передаётся чек с позициями и ставкой НДС.</dd></div>
+          <div class="glossary-item"><dt>Вебхуки</dt><dd>HTTP-уведомления от ЮKassa о событиях, по которым шлюз запускает правила.</dd></div>
+          <div class="glossary-item"><dt>Idempotence-Key</dt><dd>Заголовок, который защищает от двойного списания при повторе запроса; шлюз подставляет его сам.</dd></div>
+        </dl>
       </div>
     </div>
+  </aside>
+
+  <!-- 4. HITL Policy Drawer -->
+  <aside class="drawer" id="policy-drawer" role="dialog" aria-modal="true" aria-labelledby="policy-title" hidden>
+    <div class="drawer-header">
+      <div>
+        <h2 class="drawer-title" id="policy-title">Политика подтверждений</h2>
+        <p class="drawer-subtitle drawer-subtitle--plain">Когда операции агента требуют одобрения оператора</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+      </button>
+    </div>
+    <form id="policy-form" class="drawer-body" novalidate>
+      <label class="switch-label">
+        <input type="checkbox" id="policy-enabled-input" class="switch-input" />
+        <span class="switch-track" aria-hidden="true"></span>
+        <span class="switch-text">Требовать подтверждение (HITL)</span>
+      </label>
+
+      <div class="field">
+        <label class="field-label" for="policy-threshold-rub">Порог суммы</label>
+        <div class="input-money-wrap input-money-wrap--narrow">
+          <input type="text" id="policy-threshold-rub" class="input tabular" inputmode="decimal" autocomplete="off" value="1000" aria-describedby="policy-threshold-hint" />
+          <span class="input-money-unit" aria-hidden="true">₽</span>
+        </div>
+        <p class="field-hint" id="policy-threshold-hint">Сумма в рублях, можно с копейками (например, 999,50). Операции от этой суммы, а также все возвраты и отмены будут ждать одобрения.</p>
+        <p class="field-error" id="policy-threshold-error" hidden></p>
+      </div>
+
+      <div class="notice-banner notice-banner--test" id="policy-auth-notice" hidden>
+        <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
+        <div class="notice-body">
+          <div class="notice-text">Изменение политики требует ключа администратора (X-Admin-Key).</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="open-settings">Войти как админ</button>
+      </div>
+
+      <div class="drawer-actions">
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+        <button type="button" class="btn btn-secondary" data-action="close-drawers">Отмена</button>
+      </div>
+    </form>
+  </aside>
+
+  <!-- 5. Create Scenario Drawer -->
+  <aside class="drawer drawer--wide" id="scenario-drawer" role="dialog" aria-modal="true" aria-labelledby="scenario-title" hidden>
+    <div class="drawer-header">
+      <div>
+        <h2 class="drawer-title" id="scenario-title">Новый сценарий</h2>
+        <p class="drawer-subtitle drawer-subtitle--plain">Несколько шагов как одна команда для агента</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+      </button>
+    </div>
+    <form id="create-action-form" class="drawer-body">
+      <div class="form-grid-2">
+        <div class="field">
+          <label class="field-label" for="action-name">Имя сценария</label>
+          <input type="text" id="action-name" class="input mono-input" placeholder="yoo_quick_audit" required />
+        </div>
+        <div class="field">
+          <label class="field-label" for="action-tags">Теги (через запятую)</label>
+          <input type="text" id="action-tags" class="input" placeholder="Payments, Audit" />
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="action-description">Описание</label>
+        <input type="text" id="action-description" class="input" placeholder="Получить статус платежа и связанные чеки" required />
+      </div>
+      <div class="field">
+        <label class="field-label" for="action-schema">Входные параметры · input_schema (JSON)</label>
+        <textarea id="action-schema" class="textarea mono-input code-textarea" rows="7" wrap="off" spellcheck="false">{
+  "type": "object",
+  "properties": {
+    "payment_id": { "type": "string" }
+  },
+  "required": ["payment_id"]
+}</textarea>
+      </div>
+      <div class="field">
+        <label class="field-label" for="action-plan">Шаги · plan (JSON, обязательно с return)</label>
+        <textarea id="action-plan" class="textarea mono-input code-textarea" rows="10" wrap="off" spellcheck="false">{
+  "steps": [
+    {
+      "id": "payment",
+      "tool": "yk_get_payment",
+      "arguments": { "id": { "$input": "payment_id" } }
+    }
+  ],
+  "return": ["payment"]
+}</textarea>
+      </div>
+      <div class="drawer-actions">
+        <button type="submit" class="btn btn-primary">Сохранить сценарий</button>
+        <button type="button" class="btn btn-secondary" data-action="close-drawers">Отмена</button>
+      </div>
+    </form>
+  </aside>
+
+  <!-- 6. Webhook Rule Drawer -->
+  <aside class="drawer" id="webhook-rule-drawer" role="dialog" aria-modal="true" aria-labelledby="wh-rule-title" hidden>
+    <div class="drawer-header">
+      <div>
+        <h2 class="drawer-title" id="wh-rule-title">Новое правило</h2>
+        <p class="drawer-subtitle drawer-subtitle--plain">Что запустить, когда ЮKassa пришлёт событие</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+      </button>
+    </div>
+    <form id="webhook-rule-form" class="drawer-body">
+      <div class="field">
+        <label class="field-label" for="wh-event">Событие ЮKassa</label>
+        <select id="wh-event" class="select">
+          <option value="payment.succeeded">payment.succeeded — платёж оплачен</option>
+          <option value="payment.waiting_for_capture">payment.waiting_for_capture — ждёт подтверждения</option>
+          <option value="payment.canceled">payment.canceled — платёж отменён</option>
+          <option value="refund.succeeded">refund.succeeded — возврат проведён</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="field-label" for="wh-action">Сценарий или инструмент</label>
+        <input type="text" id="wh-action" class="input mono-input" placeholder="yk_get_payment" required />
+      </div>
+      <div class="field">
+        <label class="field-label" for="wh-mapping">Маппинг аргументов (JSON)</label>
+        <textarea id="wh-mapping" class="textarea mono-input code-textarea" rows="3" wrap="off" spellcheck="false">{ "id": "object.id" }</textarea>
+        <p class="field-hint">Ключ — аргумент инструмента, значение — путь в теле уведомления.</p>
+      </div>
+      <label class="checkbox-inline">
+        <input type="checkbox" id="wh-dry-run" checked />
+        <span>Запускать в режиме репетиции (dry_run)</span>
+      </label>
+      <div class="drawer-actions">
+        <button type="submit" class="btn btn-primary">Сохранить правило</button>
+        <button type="button" class="btn btn-secondary" data-action="close-drawers">Отмена</button>
+      </div>
+    </form>
+  </aside>
+
+  <!-- 7. Webhook Simulator Drawer -->
+  <aside class="drawer drawer--wide" id="webhook-sim-drawer" role="dialog" aria-modal="true" aria-labelledby="wh-sim-title" hidden>
+    <div class="drawer-header">
+      <div>
+        <h2 class="drawer-title" id="wh-sim-title">Тест уведомления</h2>
+        <p class="drawer-subtitle drawer-subtitle--plain">Безопасная симуляция события ЮKassa</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+      </button>
+    </div>
+    <form id="webhook-sim-form" class="drawer-body">
+      <p class="field-hint">Запрос идёт в <code>POST /webhooks/simulate</code>, а не на боевой <code>/webhooks/yookassa</code>. Все подходящие правила выполняются только в режиме dry_run, без списаний и без обхода проверки CIDR. Нужен ключ администратора.</p>
+      <div class="notice-banner notice-banner--test" id="wh-sim-auth-notice" hidden>
+        <span class="notice-icon notice-icon--amber" aria-hidden="true">!</span>
+        <div class="notice-body">
+          <div class="notice-text">Симулятор вебхуков доступен только администратору (X-Admin-Key).</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" data-action="open-settings">Войти как админ</button>
+      </div>
+      <div class="field">
+        <label class="field-label" for="wh-sim-payload">Тело уведомления (JSON)</label>
+        <textarea id="wh-sim-payload" class="textarea mono-input code-textarea" rows="10" wrap="off" spellcheck="false">{
+  "type": "notification",
+  "event": "payment.succeeded",
+  "object": {
+    "id": "2d9f8a10-000f-5000-a000-1890demo0001",
+    "status": "succeeded",
+    "amount": { "value": "1490.00", "currency": "RUB" }
+  }
+}</textarea>
+      </div>
+      <div class="drawer-actions">
+        <button type="submit" class="btn btn-primary">Отправить тест (dry_run)</button>
+      </div>
+      <pre class="code-pre" id="wh-sim-output" hidden></pre>
+    </form>
+  </aside>
+
+  <!-- 8. Issue Agent Key Drawer -->
+  <aside class="drawer" id="agent-drawer" role="dialog" aria-modal="true" aria-labelledby="agent-title" hidden>
+    <div class="drawer-header">
+      <div>
+        <h2 class="drawer-title" id="agent-title">Выпустить ключ агента</h2>
+        <p class="drawer-subtitle drawer-subtitle--plain">Токен покажем один раз сразу после выпуска</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+      </button>
+    </div>
+    <form id="create-agent-form" class="drawer-body" novalidate>
+      <div class="field">
+        <label class="field-label" for="agent-name">Имя агента</label>
+        <input type="text" id="agent-name" class="input" placeholder="support-bot" required />
+      </div>
+      <div class="field">
+        <label class="field-label" for="agent-role">Роль</label>
+        <select id="agent-role" class="select"></select>
+      </div>
+      <div class="field">
+        <label class="field-label" for="agent-max-rub">Лимит одной операции</label>
+        <div class="input-money-wrap input-money-wrap--narrow">
+          <input type="text" id="agent-max-rub" class="input tabular" inputmode="decimal" autocomplete="off" placeholder="Как у роли" />
+          <span class="input-money-unit" aria-hidden="true">₽</span>
+        </div>
+        <p class="field-hint">Пусто — используется лимит роли.</p>
+      </div>
+      <details class="sub-details">
+        <summary>Дополнительно: точечные allow / deny инструментов</summary>
+        <div class="form-stack sub-details-body">
+          <div class="field">
+            <label class="field-label" for="agent-allow">Разрешить только (через запятую)</label>
+            <input type="text" id="agent-allow" class="input mono-input" placeholder="yk_get_payments, get_me" />
+          </div>
+          <div class="field">
+            <label class="field-label" for="agent-deny">Запретить (через запятую)</label>
+            <input type="text" id="agent-deny" class="input mono-input" placeholder="post_payouts, delete_webhooks_webhook_id" />
+          </div>
+        </div>
+      </details>
+      <div class="drawer-actions">
+        <button type="submit" class="btn btn-primary">Выпустить ключ</button>
+        <button type="button" class="btn btn-secondary" data-action="close-drawers">Отмена</button>
+      </div>
+    </form>
+  </aside>
+
+  <!-- 9. Create Role Drawer -->
+  <aside class="drawer drawer--wide" id="role-drawer" role="dialog" aria-modal="true" aria-labelledby="role-title" hidden>
+    <div class="drawer-header">
+      <div>
+        <h2 class="drawer-title" id="role-title">Новая роль</h2>
+        <p class="drawer-subtitle drawer-subtitle--plain">Конструктор кастомной роли для агентов</p>
+      </div>
+      <button type="button" class="icon-btn" data-action="close-drawers" aria-label="Закрыть">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" /></svg>
+      </button>
+    </div>
+    <form id="create-role-form" class="drawer-body" novalidate>
+      <div class="form-grid-2">
+        <div class="field">
+          <label class="field-label" for="role-name">Системное имя</label>
+          <input type="text" id="role-name" class="input mono-input" placeholder="refund_reviewer" required />
+        </div>
+        <div class="field">
+          <label class="field-label" for="role-label">Название</label>
+          <input type="text" id="role-label" class="input" placeholder="Оператор возвратов" required />
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="role-description">Описание</label>
+        <input type="text" id="role-description" class="input" placeholder="Чтение платежей и оформление ограниченных возвратов" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="role-max-rub">Лимит одной операции</label>
+        <div class="input-money-wrap input-money-wrap--narrow">
+          <input type="text" id="role-max-rub" class="input tabular" inputmode="decimal" autocomplete="off" placeholder="500" />
+          <span class="input-money-unit" aria-hidden="true">₽</span>
+        </div>
+        <p class="field-hint">Пусто — без лимита, 0 — только чтение.</p>
+      </div>
+
+      <div class="field">
+        <span class="field-label">Разрешённые методы</span>
+        <div class="method-checks" id="role-methods-group">
+          <label class="checkbox-chip"><input type="checkbox" value="GET" checked /> <span>GET</span></label>
+          <label class="checkbox-chip"><input type="checkbox" value="POST" /> <span>POST</span></label>
+          <label class="checkbox-chip"><input type="checkbox" value="PUT" /> <span>PUT</span></label>
+          <label class="checkbox-chip"><input type="checkbox" value="PATCH" /> <span>PATCH</span></label>
+          <label class="checkbox-chip"><input type="checkbox" value="DELETE" /> <span>DELETE</span></label>
+          <label class="checkbox-chip"><input type="checkbox" value="MCP" checked /> <span>MCP</span></label>
+        </div>
+      </div>
+
+      <label class="checkbox-inline">
+        <input type="checkbox" id="role-can-save" />
+        <span>Разрешить сохранение сценариев (save_action)</span>
+      </label>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="field-label" for="role-tool-search">Ограничить список инструментов</label>
+          <span class="muted-meta tabular" id="role-tool-count">не ограничен</span>
+        </div>
+        <input type="search" id="role-tool-search" class="input" placeholder="Фильтр по имени или описанию" />
+        <div class="tool-picker" id="role-tool-picker"></div>
+      </div>
+
+      <div class="drawer-actions">
+        <button type="submit" class="btn btn-primary">Создать роль</button>
+        <button type="button" class="btn btn-secondary" data-action="close-drawers">Отмена</button>
+      </div>
+    </form>
   </aside>
 
   <!-- Info Popover -->
