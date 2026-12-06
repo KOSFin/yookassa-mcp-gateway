@@ -15,6 +15,10 @@ dependencies = [
     "uvicorn>=0.34,<1",
 ]
 
+[project.urls]
+Homepage = "https://yookassa.ruka.me/"
+Repository = "https://github.com/KOSFin/yookassa-mcp-gateway"
+
 [dependency-groups]
 dev = ["pytest>=8,<10"]
 

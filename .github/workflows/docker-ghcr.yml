@@ -3,7 +3,6 @@ name: Build, Test & Push Docker Image to GHCR
 on:
   push:
     branches:
-      - master
       - main
   workflow_dispatch:
 

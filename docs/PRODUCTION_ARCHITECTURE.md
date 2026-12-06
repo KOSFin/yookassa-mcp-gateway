@@ -69,7 +69,7 @@ flowchart TB
 
 1. **Запустите наш проект в 1 команду:**
    ```bash
-   git clone <URL_РЕПОЗИТОРИЯ> yookassa && cd yookassa
+   git clone https://github.com/KOSFin/yookassa-mcp-gateway.git yookassa && cd yookassa
    ./deploy/deploy.sh
    ```
    Скрипт спросит режим (`1` — ЮKassa или `2` — демо с `mock_api`), домен, локальный порт `GATEWAY_PORT` (`8000` на `127.0.0.1`), `shopId`/ключ и HITL, сам сгенерирует `ADMIN_API_KEY` + `WEBHOOK_SECRET` в `.env` (права `600`) и поднимет контейнер.
