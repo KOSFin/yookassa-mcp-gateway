@@ -47,7 +47,7 @@
 | --- | --- | --- | --- |
 | `GET` | `/` | Публичный | Главная страница веб-кабинета YooGate (`gateway/ui/index.html`). |
 | `GET` | `/ui` | Публичный | Редирект `307 Temporary Redirect` на `/`. |
-| `GET` | `/assets/{asset_path:path}` | Публичный | Безопасная раздача статики UI (`.css`, `.js`, `.svg`, `.png`, `.ico`, `.woff2`) с защитой от path traversal и SVG sandbox CSP. |
+| `GET` | `/assets/{asset_path:path}` | Публичный | Безопасная раздача статики UI (`.css`, `.js`, `.svg`, `.png`, `.gif`, `.webp`, `.webm`, `.mp4`, `.ico`, `.woff2`) с защитой от path traversal и SVG sandbox CSP. |
 | `GET` | `/skill` | Публичный | Скачиваемый `SKILL.md` (`text/markdown; charset=utf-8`). |
 | `GET` | `/health` | Публичный | Liveness и статус каталога (`status`, счётчики инструментов, `spec_hash`, `reload_count`, `demo_mode`, ошибки синхронизации). |
 | `GET` | `/ready` | Публичный | Readiness-проба для Docker/Dokploy (`200` при загруженном каталоге OpenAPI, иначе `503`). |

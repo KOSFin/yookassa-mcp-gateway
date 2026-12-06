@@ -226,7 +226,7 @@ stateDiagram-v2
   - отклоняются пустые сегменты, сегменты с ведущей точкой (`.`, `..`, `.env`), обратные слэши `\` и нулевые байты `\x00`;
   - путь разрешается через `Path.resolve()` и проверяется через `target.is_relative_to(ui_dir)` (защита от symlink-выхода за пределы `gateway/ui/`);
   - дополнительно проверяется отсутствие скрытых компонентов в относительном пути (`target.relative_to(ui_dir).parts`).
-- **Строгий белый список расширений (`ASSET_MEDIA_TYPES`):** отдаются только `.css`, `.js`, `.svg`, `.png`, `.ico`, `.woff2` при точном совпадении расширения до и после `resolve()`.
+- **Строгий белый список расширений (`ASSET_MEDIA_TYPES`):** отдаются только `.css`, `.js`, `.svg`, `.png`, `.gif`, `.webp`, `.webm`, `.mp4`, `.ico`, `.woff2` при точном совпадении расширения до и после `resolve()`.
 - **SVG Sandbox CSP:** для файлов `.svg` принудительно добавляется заголовок `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox`, а для всех ассетов — `X-Content-Type-Options: nosniff`. Это исключает хранимый XSS при открытии SVG напрямую в браузере.
 
 ---
