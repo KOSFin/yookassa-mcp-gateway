@@ -31,7 +31,9 @@ from gateway.metrics import GatewayMetrics, estimate_tokens
 from gateway.packs import install_pack, list_packs
 from gateway.policy import ApprovalPolicy, ApprovalStore
 from gateway.registry import ToolRegistry
-from gateway.scopes import AgentContext, AgentRegistry, check_amount_scope, check_plan_scope, tool_allowed_for_role
+from gateway.scopes import (
+    AgentContext, AgentRegistry, ScopeDenied, check_amount_scope, check_plan_scope, tool_allowed_for_role,
+)
 from gateway.security import (
     ProductionMiddleware,
     parse_allowed_cidrs,
@@ -51,6 +53,10 @@ ASSET_MEDIA_TYPES = {
     ".js": "text/javascript; charset=utf-8",
     ".svg": "image/svg+xml; charset=utf-8",
     ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".webm": "video/webm",
+    ".mp4": "video/mp4",
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
 }
@@ -191,6 +197,8 @@ def create_gateway(
     )
     cached_gateway_tools: list[dict[str, JsonValue]] | None = None
     mcp = FastMCP("REST MCP Gateway", lifespan=lifespan)
+
+    rest_auth_configured = bool(cfg.auth_basic_user and cfg.auth_basic_password)
 
     def _has_admin_access(request: Request, *, allow_unconfigured: bool = True) -> bool:
         if cfg.admin_api_key:
@@ -680,7 +688,10 @@ def create_gateway(
             return Response(status_code=404)
         ui_dir = UI_PATH.parent.resolve()
         try:
-            target = (ui_dir / asset_path).resolve()
+            candidate = ui_dir.joinpath(*parts)
+            if any(path.is_symlink() for path in (candidate, *candidate.parents) if path.is_relative_to(ui_dir)):
+                return Response(status_code=404)
+            target = candidate.resolve()
             if not target.is_relative_to(ui_dir):
                 return Response(status_code=404)
             if any(part.startswith(".") for part in target.relative_to(ui_dir).parts):
@@ -746,19 +757,60 @@ def create_gateway(
                 if (denied := _require_admin(request)) is not None:
                     return denied
             acc_hint = _request_account_hint(request, body)
-            raw_plan = body["plan"] if "plan" in body else body
+            headers = dict(request.headers)
+            requested_role = body.get("simulate_role") if dry_run else None
+            if dry_run and requested_role is None:
+                requested_role = headers.get("x-agent-role")
+            headers.pop("x-agent-role", None)
+            ctx = _http_admin_context(request, acc_hint)
+            simulation = None
+            if requested_role is not None:
+                try:
+                    if not isinstance(requested_role, str):
+                        raise ValueError("simulate_role must be a string")
+                    simulation = agents.get_role(requested_role)
+                except ValueError as exc:
+                    return JSONResponse({"error": str(exc)}, status_code=400)
+                if acc_hint:
+                    headers["x-account-id"] = acc_hint
+                caller = ctx or agents.resolve_headers(headers)
+                ctx = replace(caller, role=simulation.name, policy_obj=simulation)
+
+            raw_plan = body["plan"] if "plan" in body else {
+                key: value for key, value in body.items()
+                if key not in {"dry_run", "approval_id", "account_id", "simulate_role"}
+            }
             plan_obj = Plan.model_validate(raw_plan)
             approval_id = body.get("approval_id")
             if approval_id is not None and not isinstance(approval_id, str):
                 raise ValueError("approval_id must be a string")
-            res = await _run_execute(
-                plan_obj,
-                approval_id=approval_id,
-                dry_run=dry_run,
-                agent_override=_http_admin_context(request, acc_hint),
-                public_preview=public_preview,
-                headers=dict(request.headers),
-            )
+            try:
+                res = await _run_execute(
+                    plan_obj,
+                    approval_id=approval_id,
+                    dry_run=dry_run,
+                    agent_override=ctx,
+                    public_preview=public_preview and simulation is None,
+                    # A simulated policy can grant broader access than the caller has.
+                    offline=simulation is not None,
+                    headers=headers,
+                )
+            except ScopeDenied as exc:
+                if simulation is None:
+                    raise
+                reason = str(exc)
+                return JSONResponse({
+                    "ok": False, "dry_run": True, "blocked_by_rbac": True, "error": reason,
+                    "effective_role": simulation.name, "simulated_role": simulation.name,
+                    "rbac_decision": {
+                        "allowed": False, "reason": reason, "role_limit_minor": simulation.max_amount_minor,
+                    },
+                }, status_code=403)
+            if simulation is not None:
+                res.update({
+                    "ok": True, "effective_role": simulation.name, "simulated_role": simulation.name,
+                    "rbac_decision": {"allowed": True, "role_limit_minor": simulation.max_amount_minor},
+                })
             return JSONResponse(res)
         except (ValidationError, ValueError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
@@ -904,7 +956,11 @@ def create_gateway(
 
     @mcp.custom_route("/health", methods=["GET"])
     async def health(_: Request) -> JSONResponse:
-        return JSONResponse({**manager.status(), "demo_mode": cfg.demo_mode})
+        return JSONResponse({
+            **manager.status(),
+            "demo_mode": cfg.demo_mode,
+            "rest_auth_configured": rest_auth_configured,
+        })
 
     @mcp.custom_route("/ready", methods=["GET"])
     async def ready(_: Request) -> JSONResponse:
@@ -1466,6 +1522,7 @@ def create_gateway(
             for item in target.catalog_summary()
         ]
         health_data.update(
+            rest_auth_configured=rest_auth_configured,
             demo_mode=cfg.demo_mode,
             tools=len(tools),
             custom_actions=len(target.list_actions()),
@@ -1477,6 +1534,7 @@ def create_gateway(
         return JSONResponse({
             "status": health_data["status"],
             "health": health_data,
+            "rest_auth_configured": rest_auth_configured,
             "admin_auth_enabled": bool(cfg.admin_api_key),
             "admin_unlocked": admin,
             "demo_mode": cfg.demo_mode,

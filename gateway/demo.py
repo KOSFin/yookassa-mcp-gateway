@@ -60,15 +60,12 @@ def build_demo_plan(scenario: str, registry: ToolRegistry) -> dict[str, Any]:
         official = registry.upstream_tool_name(f"create_{step_id}")
         if official:
             schema = registry.get(official).input_schema
-            properties = schema.get("properties", {})
-            required_fields = {"amount", "receipt", "payment_id" if refund else "save_payment_method"}
+            properties = schema.get("properties")
+            required_fields = {"amount", "payment_id"} if refund else {"amount", "receipt", "save_payment_method"}
             if isinstance(properties, dict) and required_fields <= properties.keys():
-                official_body = deepcopy(body)
-                for field in ("capture", "confirmation"):
-                    if field not in properties:
-                        official_body.pop(field, None)
+                official_body = {key: value for key, value in deepcopy(body).items() if key in properties}
                 validator = Draft202012Validator(schema)
-                if not validator.is_valid(official_body):
+                if "receipt" in official_body and not validator.is_valid(official_body):
                     official_body["receipt"]["items"][0]["quantity"] = "1.00"
                 if validator.is_valid(official_body):
                     tool_name, arguments = official, official_body

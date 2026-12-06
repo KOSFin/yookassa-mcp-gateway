@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from gateway.actions import DEFAULT_ACCOUNT_ID
 from gateway.executor import Plan
-from gateway.policy import _extract_amount_minor_units, _has_invalid_amount, is_read_only_tool
+from gateway.policy import _extract_amount_minor_units, _has_invalid_amount, format_rub, is_read_only_tool
 
 if TYPE_CHECKING:
     from gateway.compiler import Tool
@@ -528,6 +528,10 @@ def tool_allowed_for_role(
     return True, None
 
 
+class ScopeDenied(ValueError):
+    """The role policy rejected an operation in a plan."""
+
+
 def check_plan_scope(
     plan: Plan,
     role: RolePolicy,
@@ -543,7 +547,7 @@ def check_plan_scope(
         tool = registry.get(step.tool)
         ok, reason = tool_allowed_for_role(tool, role, registry)
         if not ok:
-            raise ValueError(f"Доступ запрещён для роли '{role.name}' на шаге {step.id}: {reason}")
+            raise ScopeDenied(f"Доступ запрещён для роли '{role.name}' на шаге {step.id}: {reason}")
 
         check_amount_scope(tool, step.arguments, role, runtime=False)
 
@@ -559,9 +563,9 @@ def check_amount_scope(tool: Tool, arguments: dict[str, Any], role: RolePolicy, 
         return
     amount = _extract_amount_minor_units(arguments)
     if amount is not None and amount > role.max_amount_minor:
-        raise ValueError(
-            f"Доступ запрещён для роли '{role.name}': сумма {amount} коп. "
-            f"превышает лимит роли ({role.max_amount_minor} коп.)"
+        raise ScopeDenied(
+            f"Доступ запрещён для роли '{role.name}': сумма {format_rub(amount)} "
+            f"превышает лимит роли ({format_rub(role.max_amount_minor)})"
         )
     if runtime and _has_invalid_amount(arguments):
-        raise ValueError(f"Доступ запрещён для роли '{role.name}': не удалось проверить сумму")
+        raise ScopeDenied(f"Доступ запрещён для роли '{role.name}': не удалось проверить сумму")
