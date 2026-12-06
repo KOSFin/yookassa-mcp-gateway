@@ -1,5 +1,7 @@
 # Питч и презентация: YooGate MCP (команда `pencil`)
 
+[Слайды защиты (PDF, 10 слайдов)](pitch/YooGate-MCP-Pitch-pencil.pdf) · [Шпаргалка капитана](CAPTAIN_CHEATSHEET.md)
+
 - **Трек:** Трек 2 · **«Интегратор»** (хакатон «Агентизация платежей с MCP ЮKassa», 5–6 декабря 2026)
 - **Слот защиты:** **Слот №14 · `15:40 МСК`**, 6 декабря (трек «Интегратор» стартует в 14:35 МСК) · **3 мин питч + 2 мин Q&A**
 - **Публичный стенд:** [https://yookassa.ruka.me/](https://yookassa.ruka.me/) · MCP: `https://yookassa.ruka.me/mcp` · Skill: `https://yookassa.ruka.me/skill` · Встроенная справка: `https://yookassa.ruka.me/#docs`

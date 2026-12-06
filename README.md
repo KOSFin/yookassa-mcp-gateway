@@ -24,6 +24,7 @@
 - [Окупаемость и экономика в ₽](#окупаемость-и-экономика-в-)
 - [Масштабирование: новый клиент за 1 минуту](#масштабирование-новый-клиент-за-1-минуту)
 - [Тезисы доклада ЮKassa → реализация в YooGate](#тезисы-доклада-юkassa--реализация-в-yoogate)
+- [Мировые архитектурные ориентиры](#мировые-архитектурные-ориентиры)
 - [Быстрый тест для жюри (1 минута)](#быстрый-тест-для-жюри-1-минута)
 - [Проведённые исследования и инженерные решения](#проведённые-исследования-и-инженерные-решения)
 - [Сравнительная таблица решений](#сравнительная-таблица-решений)
@@ -41,6 +42,7 @@
 - [**`docs/API_REFERENCE.md`**](docs/API_REFERENCE.md) — полный справочник всех HTTP и MCP эндпоинтов, env-переменных, кодов ошибок и примеров `curl`
 - [**`docs/PLAN_DSL.md`**](docs/PLAN_DSL.md) — спецификация декларативных цепочек `execute` (`$ref`, `$template`, `for_each`/`$item`, `when`, `dry_run`)
 - [**`docs/PITCH.md`**](docs/PITCH.md) — 7 основных и 3 запасных слайда, речь на 2:50 (≤ 380 слов), чек-лист перед слотом и ответы на вопросы жюри
+- [**Слайды защиты (PDF)**](docs/pitch/YooGate-MCP-Pitch-pencil.pdf) · [**Шпаргалка капитана**](docs/CAPTAIN_CHEATSHEET.md)
 
 ---
 
@@ -108,6 +110,11 @@
 | **Слабые и локальные модели** | Гибридный `search` (фильтры по умолчанию, Code Mode по желанию) и строгий `SKILL.md` | `Qwen3.5-9B`: 3 из 4 многошаговых сценариев с 1-го прогона |
 | **Дубли вызовов от LLM** | Авто-`Idempotence-Key` (UUID v4) для 14 мутирующих операций + `DuplicateGuard` с in-flight lock | [`docs/SECURITY.md`](docs/SECURITY.md#6-защита-от-дублей-duplicateguard-и-idempotence-key) |
 | **HITL и разделение ключей** | Ключи магазина только на сервере, агенты получают свои токены (SHA-256) с ролью и лимитом, рискованные операции ждут оператора (`dry_run` + атомарный HITL) | [`docs/SECURITY.md`](docs/SECURITY.md) |
+
+### Мировые архитектурные ориентиры
+
+- **Cloudflare Code Mode.** Около 2 500 эндпоинтов Cloudflare API доступны через `search()` и `execute()`. По замерам Cloudflare, размер входных схем сократился с ~1,17 млн до ~1 000 токенов (−99,9%). YooGate применяет этот паттерн к платёжному API ЮKassa и дополняет его финансовым контуром безопасности с RBAC, `dry_run` и атомарным HITL с защитой от TOCTOU. [Code Mode](https://blog.cloudflare.com/code-mode/) · [Code Mode для всего API](https://blog.cloudflare.com/code-mode-mcp/)
+- **Anthropic Engineering.** *Tool Search Tool* соответствует `search` с естественным поиском и `compact=True`. *Programmatic Tool Calling* соответствует `execute` на Plan DSL с `$ref`, `for_each` и `when`, который связывает шаги без передачи промежуточного JSON через модель. Подход *Tool Use Examples* в YooGate реализован через примеры в `SKILL.md` и сохранение повторяемых сценариев через `save_action`. [Code execution with MCP](https://www.anthropic.com/research/code-execution-with-mcp) · [Advanced Tool Use](https://www.anthropic.com/research/advanced-tool-use)
 
 ---
 
