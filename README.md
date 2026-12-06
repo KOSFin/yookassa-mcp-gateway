@@ -41,8 +41,8 @@
 - [**`docs/SECURITY.md`**](docs/SECURITY.md) — модель угроз, Zero Credential Exposure, SHA-256 токены, RBAC + runtime-проверка сумм, HITL TOCTOU, `DuplicateGuard`, прокси и вебхуки
 - [**`docs/API_REFERENCE.md`**](docs/API_REFERENCE.md) — полный справочник всех HTTP и MCP эндпоинтов, env-переменных, кодов ошибок и примеров `curl`
 - [**`docs/PLAN_DSL.md`**](docs/PLAN_DSL.md) — спецификация декларативных цепочек `execute` (`$ref`, `$template`, `for_each`/`$item`, `when`, `dry_run`)
-- [**`docs/PITCH.md`**](docs/PITCH.md) — 7 основных и 3 запасных слайда, речь на 2:50 (≤ 380 слов), чек-лист перед слотом и ответы на вопросы жюри
-- [**Слайды защиты (PDF)**](docs/pitch/YooGate-MCP-Pitch-pencil.pdf) · [**Шпаргалка капитана**](docs/CAPTAIN_CHEATSHEET.md)
+- [**`docs/PITCH.md`**](docs/PITCH.md) — 8 основных слайдов + 3 слайда приложения (PDF, 11 слайдов)
+- [**Слайды защиты (PDF)**](docs/pitch/YooGate-MCP-Pitch-pencil.pdf) · [**Речь защиты**](docs/PITCH_SCRIPT.md) · [**Шпаргалка команды**](docs/TEAM_CHEATSHEET.md)
 
 ---
 
@@ -364,9 +364,9 @@ sequenceDiagram
 | **3. MCP (20)** | Глубина MCP | 7 | Все 9 инструментов `/hackathon`: чек 54-ФЗ, `save_payment_method`, автоплатёж по `payment_method_id`, счета, возвраты с чеком, `get_receipts` + гибридный `capture` через REST | [`SKILL.md`](skills/yookassa-mcp-gateway/SKILL.md) |
 | | Агентность | 7 | `search` + `execute` + `save_action`, динамические схемы, `compact`, ошибки-инструкции | [`docs/PLAN_DSL.md`](docs/PLAN_DSL.md) |
 | | Автономность | 6 | Вебхук → правило → `execute` через `dry_run` и HITL; `approve` с выполнением; рекомендованная перепроверка статуса через `get_payment` в сценарии правила | [`docs/GUIDE.md`](docs/GUIDE.md#5-как-подключить-http-уведомления-вебхуки-в-лк-юkassa) |
-| **4. Презентация (15)** | Качество представления | 3 | 7 основных слайдов + 3 запасных для Q&A | [`docs/PITCH.md`](docs/PITCH.md) |
+| **4. Презентация (15)** | Качество представления | 3 | 8 основных слайдов + 3 приложения (PDF, 11 стр.) | [`docs/PITCH.md`](docs/PITCH.md) |
 | | Демо | 7 | Живой стенд [`https://yookassa.ruka.me/`](https://yookassa.ruka.me/) без логина, платёж 490 ₽ без HITL, возврат 2 500 ₽ с HITL, чек-лист перед слотом и GIF как план Б | [Скринкасты](#демонстрация-в-движении) |
-| | Логика и последовательность | 5 | Проблема → Решение → Демо → Цифры и ₽ → Масштабирование → Тезисы ЮKassa → Roadmap; речь ≤ 380 слов (2:50–2:55) | [`docs/PITCH.md`](docs/PITCH.md) |
+| | Логика и последовательность | 5 | Обложка → Проблема → Решение → Демо → Замеры и ₽ → Подключение и окупаемость → Открытые исследования и 6 рисков → Итог и план развития | [`docs/PITCH.md`](docs/PITCH.md) |
 | **5. ИИ-судья (4)** | Качество кода | 4 | Zero Credential Exposure, SHA-256 хэши токенов, runtime-проверка сумм, атомарный HITL (TOCTOU), `DuplicateGuard`, SSRF/XFF/path-traversal защита | [`docs/SECURITY.md`](docs/SECURITY.md) |
 
 ---
@@ -433,7 +433,8 @@ gateway/
   storage.py     Персистентность SQLite WAL (/data/gateway.db)
   metrics.py     Детерминированная телеметрия экономии токенов и раундов
   ui/            Модульный веб-кабинет (index.html + styles.css + app.js)
-docs/            GUIDE.md, ARCHITECTURE.md, SECURITY.md, API_REFERENCE.md, PLAN_DSL.md, PITCH.md
+docs/            GUIDE.md, ARCHITECTURE.md, SECURITY.md, API_REFERENCE.md, PLAN_DSL.md, PITCH.md, PITCH_SCRIPT.md, TEAM_CHEATSHEET.md
+  pitch/         YooGate-MCP-Pitch-pencil.pdf
 skills/          Agent Skill (skills/yookassa-mcp-gateway/SKILL.md -> GET /skill)
 scripts/         benchmark_tokens.py (офлайн-бенчмарк) и demo.py (9 сценариев без LLM)
 specs/           yookassa.yaml (внешняя OpenAPI-спецификация REST API v3 ЮKassa, 36 операций)
